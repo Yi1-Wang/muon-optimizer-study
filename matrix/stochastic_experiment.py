@@ -6,10 +6,11 @@ import argparse
 import csv
 from pathlib import Path
 
-import numpy as np
-
-# 先由确定性脚本设置单线程环境，再加载 NumPy。
+# matrix_experiment 在首次导入 NumPy 前将 BLAS 线程数设为 1。
+# isort: off
 from matrix_experiment import P, Q, R, ns5, problem
+import numpy as np
+# isort: on
 
 BUDGETS = [2**k for k in range(8, 15)]
 SEEDS = list(range(10001, 10017))

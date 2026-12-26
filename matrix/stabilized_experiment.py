@@ -6,13 +6,15 @@ import argparse
 import csv
 from pathlib import Path
 
-import numpy as np
+# isort: off
 from matrix_experiment import P, Q, R
+import numpy as np
+# isort: on
 
 EPS = 1e-7
 K = P**5
 STEPS = 512
-CASES = [(0.0, (0.1, 1.8, 2.1)), (0.9, (0.1, 13.0, 14.0))]
+CASES = [(0.0, (0.1, 1.8, 2.0, 2.1)), (0.9, (0.1, 13.0, 95 / 7, 14.0))]
 
 
 def direction(h: float) -> float:
@@ -28,7 +30,11 @@ def simulate(beta: float, omega: float):
     jacobian = np.array([[1 - omega * (1 - beta**2), -omega * beta**2], [1 - beta, beta]])
     rho = float(max(abs(np.linalg.eigvals(jacobian))))
     cutoff = 2 * (1 + beta) / ((1 - beta) * (1 + 2 * beta))
-    assert (rho < 1) == (omega < cutoff)
+    # 临界点存在浮点舍入误差，单独核验单位谱半径。
+    if abs(omega - cutoff) < 1e-12:
+        assert abs(rho - 1) < 1e-12
+    else:
+        assert (rho < 1) == (omega < cutoff)
     w, previous = 1e-4 * EPS, 0.0
     for t in range(STEPS + 1):
         yield beta, omega, EPS, eta, rho, t, w, previous, abs(w) / EPS

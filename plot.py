@@ -229,19 +229,22 @@ def stochastic(out):
 
 def stabilized(out):
     rows = read(A / "stabilized_trace.csv")
-    fig, axes = panels(2.82, 0.39)
+    fig, axes = panels(2.68, 0.39)
     for ax, beta in zip(axes, [0.0, 0.9]):
         part = [r for r in rows if float(r["beta"]) == beta and int(r["t"]) <= 96]
         levels = sorted({float(r["omega"]) for r in part})
-        for level, color, ls in zip(levels, [BLUE, GREEN, RED], ["-", "-.", "--"]):
+        for level, color, ls in zip(
+            levels, [BLUE, GREEN, PURPLE, RED], ["-", "-.", ":", "--"], strict=True
+        ):
             subset = [r for r in part if float(r["omega"]) == level]
+            label = "95/7" if level == 95 / 7 else f"{level:g}"
             ax.semilogy(
                 values(subset, "t"),
                 values(subset, "abs_w_over_eps"),
                 color=color,
                 lw=1.45,
                 ls=ls,
-                label=rf"$\omega={level:g}$",
+                label=rf"$\omega={label}$",
             )
         ax.set(xlim=(0, 96), ylim=(1e-14, 2.2e-2))
         ax.set_xticks([0, 16, 32, 48, 64, 80, 96])
@@ -251,7 +254,7 @@ def stabilized(out):
         ax.set_ylabel(r"相对梯度幅值 $|w_t|/\varepsilon$")
         ax.legend(
             loc="lower center",
-            ncol=3,
+            ncol=2,
             bbox_to_anchor=(0.5, 1.014),
             columnspacing=0.87,
             handlelength=1.9,

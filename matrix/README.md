@@ -47,6 +47,6 @@ python stochastic_experiment.py --out rerun
 
 ## 分母稳定项与固定步长
 
-在本目录执行 `python stabilized_experiment.py --out rerun`。取一维目标 $f(w)=w^2/2$、分母稳定项 $\varepsilon=10^{-7}$、初始值 $w_0=10^{-4}\varepsilon$ 和 $M_{-1}=0$，每次运行 512 步。用 $\omega=3.4445^5 \eta/\varepsilon$ 表示无量纲步长。动量系数为 0 时取 0.1、1.8、2.1，为 0.9 时取 0.1、13、14。
+在本目录执行 `python stabilized_experiment.py --out rerun`。取一维目标 $f(w)=w^2/2$、分母稳定项 $\varepsilon=10^{-7}$、初始值 $w_0=10^{-4}\varepsilon$ 和 $M_{-1}=0$，每次运行 512 步。用 $\omega=3.4445^5 \eta/\varepsilon$ 表示无量纲步长。动量系数为 0 时取 0.1、1.8、2、2.1，为 0.9 时取 0.1、13、$95/7$、14。两组临界值分别为 2 和 $95/7$。临界值用双精度浮点数表示，谱半径按 $10^{-12}$ 的绝对容差与 1 比较。
 
-`stabilized_trace.csv` 保存每组的初值和所有更新结果。`rho` 为状态 $(w_t,M_{t-1})$ 在原点的更新映射雅可比矩阵的谱半径，`m_prev` 为当前更新前的动量，`abs_w_over_eps` 为 $|w_t|/\varepsilon$。实际迭代按五步多项式执行。根目录的 `verify.py` 通过特征方程复算谱半径，并逐步核对动量、更新值和梯度幅值。
+`stabilized_trace.csv` 保存每组的初值和所有更新结果，共 4104 条记录。`rho` 为状态 $(w_t,M_{t-1})$ 在原点的更新映射雅可比矩阵的谱半径，`m_prev` 为当前更新前的动量，`abs_w_over_eps` 为 $|w_t|/\varepsilon$。实际迭代按五步多项式执行。根目录的 `verify.py` 通过特征方程复算谱半径，逐步核对动量、更新值和梯度幅值。对超过临界步长的两组数据，脚本用二分法求出对称二周期的振幅，再核对末 32 个观测值的幅值与交替符号。

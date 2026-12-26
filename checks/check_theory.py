@@ -61,8 +61,106 @@ def weights_check():
             assert w[0] <= 1 - beta**2 + 2 / (t + 2) + 1.0e-11
 
 
+def spectral_examples():
+    """The actual five-step direction can leave the spectral unit ball."""
+    identity = np.eye(2)
+    coeff = np.linalg.norm(ns(identity, 0.0), 2)
+    assert 1.10805 < coeff < 1.10815
+    diag = ns(np.diag([10.0, 1.0]), 0.0)
+    np.testing.assert_allclose(np.diag(diag), [0.7020, 0.7087], rtol=0, atol=5e-5)
+    print(f"Spectral norm at I_2: {coeff:.10f}")
+
+
+def stabilized_bound(shape, beta, eps, fraction):
+    """Verify the squared and cubic bounds, including the upper step endpoint.
+
+    f(W)=||W||_F^2/2, so that g=W, L=1 and f_inf=0. The iteration
+    uses H, not V, to normalize the matrix when eps is positive.
+    """
+    rng = np.random.default_rng(4751)
+    w = eps * 1e-3 * rng.normal(size=shape)
+    m = np.zeros_like(w)
+    K, a = float(A**5), float(LO)
+    b = beta**2 / (1 - beta)
+    eta = fraction * eps / (K * (0.5 + b))
+    initial = np.vdot(w, w) / 2
+    tolerance = 1e-11 * initial
+    squared = cubic = lag_sum = lag = 0.0
+    for t in range(128):
+        # Stop at the edge of the normal float64 range. Subnormal states
+        # no longer retain the precision needed for relative error checks.
+        if max(np.abs(w).max(), beta * np.abs(m).max()) < np.finfo(w.dtype).tiny:
+            break
+        m = beta * m + (1 - beta) * w
+        h = (1 - beta) * w + beta * m
+        v = h / (1 - beta ** (t + 2))
+        d = ns(h, eps)
+        # For beta=0 and a half-bound step the error can fall below
+        # 1e-160 in a few steps. Scale both vectors before squaring.
+        scale = float(np.abs(v).max())
+        if scale == 0:
+            assert not d.any()
+            q = 0.0
+        else:
+            vs, ds = v / scale, d / scale
+            qs, vsnorm = np.linalg.norm(ds), np.linalg.norm(vs)
+            q, vnorm = scale * qs, scale * vsnorm
+            assert a * vsnorm / (vnorm + eps / (1 - beta**2)) <= qs * (1 + 1e-12)
+            assert qs <= K * vsnorm / eps * (1 + 1e-12)
+            assert (eps / K) * qs**2 * (1 + q / K) <= np.vdot(ds, vs) * (1 + 1e-12)
+        err = math.hypot(*(v - w).flat)
+        assert err <= eta * lag + 1e-12 * eps
+        lag = beta * lag + beta**2 * q
+        lag_sum += eta * err * q
+        squared += q**2
+        cubic += q**3
+        assert lag_sum <= eta**2 * b * squared + tolerance
+        w = w - eta * d
+        bound = eta * (eps / K - eta * (0.5 + b)) * squared + eta * eps / K**2 * cubic
+        assert bound <= initial - np.vdot(w, w) / 2 + tolerance
+
+
+def two_cycle_check(beta):
+    """Exact scalar parameter alternation with zero stabilizer, and local recursion."""
+    eta = 0.025
+    magnitude = eta * ns(np.ones((1, 1)), 0)[0, 0] * 0.5
+    weight, momentum = magnitude, 0.0
+    for t in range(64):
+        assert abs(weight - (-1) ** t * magnitude) < 1e-14
+        momentum = beta * momentum + (1 - beta) * weight
+        h = (1 - beta) * weight + beta * momentum
+        weight -= eta * ns(np.array([[h]]), 0)[0, 0]
+
+    # Recover the same scalar H recursion at the critical step with eps>0.
+    eps, K = 1e-7, float(A**5)
+    eta = 2 * (1 + beta) * eps / (K * (1 - beta) * (1 + 2 * beta))
+
+    def direction(h):
+        return ns(np.array([[h]]), eps)[0, 0]
+
+    def F(h):
+        return h - eta * (1 - beta) * direction(h)
+
+    weight, momentum = eps * 1e-4, eps * 3e-5
+    corrected = []
+    for _ in range(128):
+        momentum = (1 - beta) * weight + beta * momentum
+        h = (1 - beta) * weight + beta * momentum
+        corrected.append(h)
+        if len(corrected) > 1:
+            assert abs((1 - beta) * weight - h + beta * F(corrected[-2])) <= eps * 1e-12
+        if len(corrected) > 2:
+            predicted = (1 + beta) * F(corrected[-2]) - beta * F(corrected[-3])
+            assert abs(predicted - h) <= eps * 1e-12
+        if h:
+            assert -1 / (1 + 2 * beta) < F(h) / h < 0
+        weight -= eta * direction(h)
+    radii = np.maximum(np.abs(corrected[1:]), np.abs(corrected[:-1]))
+    assert np.all(radii[2:] < radii[:-2])
+
+
 def ns(mat, eps):
-    n = np.linalg.norm(mat)
+    n = math.hypot(*mat.flat)
     if not n:
         return np.zeros_like(mat)
     x = mat / (n + eps)
@@ -113,6 +211,14 @@ def path_check(seed, shape, beta, eps):
 if __name__ == "__main__":
     scalar_check()
     weights_check()
+    spectral_examples()
+    for beta in [0.0, 0.3, 0.9, 0.95, 0.99]:
+        two_cycle_check(beta)
+        for shape in [(1, 1), (3, 5), (9, 2)]:
+            for eps in [1e-7, 0.1]:
+                for fraction in [0.5, 1.0]:
+                    stabilized_bound(shape, beta, eps, fraction)
+    print("Passed 60 positive-stabilizer paths, zero-stabilizer cycles and critical recursions.")
     count = 0
     for shape in ((1, 1), (3, 7), (7, 3), (10, 10)):
         for beta in (0.0, 0.1, 0.9, 0.95, 0.99999):

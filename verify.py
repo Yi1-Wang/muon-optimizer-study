@@ -8,7 +8,8 @@ import csv
 import json
 import statistics as stats
 from collections import defaultdict
-from math import exp, isclose, log
+from itertools import pairwise
+from math import exp, isclose, log, sqrt
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -88,17 +89,79 @@ def matrix(base):
         print(f"{column:12s}  last 1024 {stats.mean(gs[-1025:-1]):.9f}")
     for r in noisy:
         part = [x for x in noisy_raw if (x["T"], x["mode"]) == (r["T"], r["mode"])]
-        check(len(part) == len({x["seed"] for x in part}) == 16, "noise pairs")
+        check(
+            len(part) == 16 and {int(x["seed"]) for x in part} == set(range(10001, 10017)),
+            "noise pairs",
+        )
         for m in ["grad_mean", "tail_mean", "drift_rms", "filtered_noise_rms", "noise_rms"]:
             close(r[m], stats.mean(numbers(part, m)), m)
             close(r[m + "_sd"], stats.stdev(numbers(part, m)), m + "_sd")
+        pooled = sqrt(stats.mean(x**2 for x in numbers(part, "filtered_noise_rms")))
+        close(pooled, r["noise_filtered_pooled_rms"], "pooled RMS")
+        beta = float(r["beta"])
+        T = int(r["T"])
+        # Sum squared unnormalized weights incrementally, then correct for M_{-1}=0.
+        ss, total = (1 - beta**2) ** 2, 0.0
+        for t in range(T):
+            if t:
+                ss += ((1 - beta) * beta ** (t + 1)) ** 2
+            total += ss / (1 - beta ** (t + 2)) ** 2
+        close(float(r["sigma"]) * sqrt(total / T), r["noise_predicted_rms"], "noise RMS")
+    discrepancy = max(
+        abs(float(r["noise_filtered_pooled_rms"]) / float(r["noise_predicted_rms"]) - 1)
+        for r in noisy
+    )
+    print("Largest relative noise RMS error (%)", 100 * discrepancy)
+    pairs = group(noisy_raw, "T", "seed")
+    check(len(pairs) == 7 * 16, "paired budgets and seeds")
+    wins = defaultdict(int)
+    for (T, _seed), pair in pairs.items():
+        per_mode = {rec["mode"]: rec for rec in pair}
+        fixed, scheduled = per_mode["fixed"], per_mode["scheduled"]
+        close(fixed["noise_rms"], scheduled["noise_rms"], "paired noise norm")
+        close(fixed["eta"], scheduled["eta"], "paired step")
+        close(fixed["eta"], 0.25 * int(T) ** (-0.75), "scheduled step")
+        close(fixed["beta"], 0.9, "fixed momentum")
+        close(scheduled["beta"], 1 - 1 / sqrt(int(T)), "scheduled momentum")
+        wins[T] += float(fixed["grad_mean"]) < float(scheduled["grad_mean"])
+    print("Fixed beta: number of lower mean gradient norms at each T", dict(wins))
     print("Matrix data consistent.")
+
+
+def cycle_amplitude(beta, omega):
+    """Solve for a positive symmetric two-cycle amplitude in units of eps."""
+    kappa = (1 - beta) * (1 + 2 * beta) / (1 + beta)
+
+    def residual(x):
+        z = kappa * x / (1 + kappa * x)
+        for _ in range(5):
+            z = z * (3.4445 + z * z * (-4.775 + 2.0315 * z * z))
+        return omega * z / 3.4445**5 - 2 * x
+
+    lo, hi = 1e-12, 1.0
+    check(residual(lo) > 0 > residual(hi), "two-cycle bracket")
+    for _ in range(75):
+        mid = (lo + hi) / 2
+        if residual(mid) > 0:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
 
 
 def stabilized(base):
     data = rows(base / "stabilized_trace.csv")
     runs = group(data, "beta", "omega")
-    cases = {(0.0, 0.1), (0.0, 1.8), (0.0, 2.1), (0.9, 0.1), (0.9, 13.0), (0.9, 14.0)}
+    cases = {
+        (0.0, 0.1),
+        (0.0, 1.8),
+        (0.0, 2.0),
+        (0.0, 2.1),
+        (0.9, 0.1),
+        (0.9, 13.0),
+        (0.9, 95 / 7),
+        (0.9, 14.0),
+    }
     check({(float(b), float(w)) for b, w in runs} == cases, "stabilized runs")
     eps = 1e-7
     for (b, w), run in runs.items():
@@ -131,6 +194,13 @@ def stabilized(base):
             for key, expected in [("m_prev", next_m), ("w", x - eta * d)]:
                 check(abs(float(run[t + 1][key]) - expected) <= 1e-12 * scale, key)
         print(f"beta={beta:g}  omega={omega:g}  rho={rho:.7f}  |w_512|/eps={abs(x) / eps:.8g}")
+        if rho > 1 + 1e-12:
+            amplitude = cycle_amplitude(beta, omega)
+            tail = numbers(run[-32:], "w")
+            check(all(x * y < 0 for x, y in pairwise(tail)), "alternating signs")
+            for value in tail:
+                close(abs(value) / eps, amplitude, "two-cycle amplitude", 1e-12)
+            print("    symmetric cycle amplitude / eps", amplitude)
     print("Positive-stabilizer data consistent.")
 
 
@@ -282,6 +352,19 @@ def timing(base, paired, curves):
             f"step {k} median stable ranks",
             *[stats.median(numbers(part, f)) for f in ("h_rank", "ns_rank")],
         )
+        if k == 1:
+            # At initialization, gradients and H are shared with Fro within a seed.
+            scale = float(next(x["peak"] for x in paired if x["method"] == "muon")) / float(
+                next(x["peak"] for x in paired if x["method"] == "fro")
+            )
+            ratios = [
+                scale
+                * float(x["ns_fro"])
+                * (1 + 1e-7 / float(x["h_fro"]))
+                / sqrt(min(int(x["rows"]), int(x["cols"])))
+                for x in part
+            ]
+            print("First-step Muon/Fro median norm ratio without shrinkage", stats.median(ratios))
     print("Timing and spectra consistent.")
 
 

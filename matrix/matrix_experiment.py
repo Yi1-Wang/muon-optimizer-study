@@ -132,7 +132,17 @@ def run(A, target, method, schedule, T):
         np.max(smooth_gap),
         np.max(align_gap),
     ]
-    # L=1，最优值为零。恒步长的点态偏差界不直接套用到变步长。
+    # 所有步长都检验带权滞后和与下降界。L=1，最优值为零。
+    lag_factor = BETA**2 / (1 - BETA)
+    eta_sq = np.vdot(eta, eta)
+    coef = B**2 / 2 + (a + B) * B * lag_factor
+    lag_rhs = B * lag_factor * eta_sq
+    descent_rhs = f[0] - f[-1] + coef * eta_sq
+    if np.vdot(eta, bias) > lag_rhs + tol * (1 + lag_rhs) or a * np.vdot(
+        eta, steps
+    ) > descent_rhs + tol * (1 + abs(descent_rhs)):
+        raise ArithmeticError(f"带权界核验失败 {method}, {schedule}, T={T}")
+    # 恒步长的点态偏差界不直接套用到变步长。
     mean_bound = ""
     bias_bound = ""
     if schedule != "decay":
