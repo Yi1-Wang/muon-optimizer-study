@@ -47,7 +47,7 @@ def parameters(T):
 
 
 def noise_stream(T, shape):
-    """时间、种子、行和列共四个维度。两个动量方案共享同一份输入噪声。"""
+    """数组的四个维度依次为时间、轨迹编号、行和列。两个动量方案共享同一份输入噪声。"""
     rngs = [np.random.Generator(np.random.PCG64(seed)) for seed in SEEDS]
     scale = SIGMA / np.sqrt(np.prod(shape))
     for start in range(0, T, 128):
@@ -64,7 +64,7 @@ def noise_prediction(T, beta):
 
 
 def verify_prefix(A, target, T, prefix):
-    """用逐矩阵 NS5 和单一噪声流独立复算第一个随机种子的前四步。"""
+    """在第一条噪声序列上逐矩阵执行 NS5，独立复算前四步。"""
     betas, eta = parameters(T)
     for i, beta in enumerate(betas):
         rng = np.random.Generator(np.random.PCG64(SEEDS[0]))
@@ -149,7 +149,7 @@ def simulate(T, A, target):
 
 
 def summarize(rows):
-    """先按每次运行统计，再对 16 个随机种子取均值及样本标准差。"""
+    """先按每次运行统计，再对 16 条轨迹取均值及样本标准差。"""
     summary = []
     if len(rows) != len(BUDGETS) * len(SEEDS) * len(MODES):
         raise ValueError("实验组数有误")
@@ -182,7 +182,7 @@ def summarize(rows):
                 values("min_h_align").min() >= 0.68 - 1e-12
                 and values("max_fro").max() <= 4.84 + 1e-12
             ):
-                raise ArithmeticError("方向界核验失败")
+                raise ArithmeticError("方向不满足理论界")
             row = {
                 "mode": mode,
                 "T": T,
@@ -249,7 +249,7 @@ def experiment(out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "results")
-    parser.add_argument("--check", action="store_true", help="从各随机种子的 CSV 复核统计量")
+    parser.add_argument("--check", action="store_true", help="从各条轨迹的 CSV 记录复算统计量")
     args = parser.parse_args()
     if args.check:
         check_saved(args.out)

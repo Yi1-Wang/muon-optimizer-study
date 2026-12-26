@@ -17,7 +17,7 @@ from matplotlib.ticker import FixedLocator, NullFormatter, NullLocator
 ROOT = Path(__file__).resolve().parent
 A, L = ROOT / "matrix" / "results", ROOT / "lm" / "results"
 BLUE, RED, GREEN, PURPLE = "#15527d", "#bb5223", "#00796e", "#785693"
-INK, RULE, GRAY = "#152a39", "#d5dee5", "#586b79"
+INK, RULE, GRAY = "#000000", "#d8d8d8", "#555555"
 METHOD = {
     "muon": ("Muon", BLUE, "o", "-"),
     "adamw": ("AdamW", RED, "s", "--"),
@@ -62,7 +62,7 @@ def theme(custom_font):
             "xtick.labelsize": 8.4,
             "ytick.labelsize": 8.4,
             "axes.titleweight": "normal",
-            "axes.edgecolor": "#82929e",
+            "axes.edgecolor": "#555555",
             "axes.linewidth": 0.65,
             "axes.labelcolor": INK,
             "xtick.color": INK,
@@ -104,6 +104,23 @@ def values(rows, key):
 
 
 def done(fig, out, name):
+    if len(fig.axes) == 2:
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        y = min(ax.xaxis.label.get_window_extent(renderer).y0 for ax in fig.axes)
+        y = (y / fig.dpi - 0.035) / fig.get_figheight()
+        for ax, tag in zip(fig.axes, ("(a)", "(b)"), strict=True):
+            box = ax.get_position()
+            fig.text(
+                (box.x0 + box.x1) / 2,
+                y,
+                tag,
+                ha="center",
+                va="top",
+                color=INK,
+                fontfamily="STIXGeneral",
+                fontsize=9,
+            )
     fig.savefig(
         out / (name + ".pdf"),
         bbox_inches="tight",
@@ -304,13 +321,26 @@ def language(out):
         if key == "muon":
             before = y
         else:
-            bx.vlines(range(1, len(y) + 1), before, y, color="#a6b5bf", lw=1, zorder=1)
+            bx.vlines(range(1, len(y) + 1), before, y, color="#888888", lw=1, zorder=1)
         bx.scatter(range(1, len(y) + 1), y, label=lab, color=col, marker=mark, s=18, zorder=2)
     bx.set_xticks(np.arange(1, len(seeds) + 1), [str(s) for s in seeds], fontsize=7.7)
     bx.set_xlim(0.5, len(seeds) + 0.5)
-    bx.set_xlabel("配对随机种子")
+    bx.set_xlabel(r"配对实验编号 $j$")
     bx.set_ylabel("测试交叉熵（nat/字符）")
-    bx.margins(y=0.18)
+    bx.set_ylim(1.73, 1.96)
+    bx.set_yticks([1.75, 1.80, 1.85, 1.90, 1.95])
+    bx.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=2,
+        handlelength=1.0,
+        columnspacing=1.45,
+        borderpad=0.18,
+        facecolor="white",
+        frameon=True,
+        framealpha=1.0,
+        edgecolor="none",
+    )
     done(fig, out, "language")
 
 

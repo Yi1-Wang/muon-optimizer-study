@@ -30,7 +30,7 @@ def simulate(beta: float, omega: float):
     jacobian = np.array([[1 - omega * (1 - beta**2), -omega * beta**2], [1 - beta, beta]])
     rho = float(max(abs(np.linalg.eigvals(jacobian))))
     cutoff = 2 * (1 + beta) / ((1 - beta) * (1 + 2 * beta))
-    # 临界点存在浮点舍入误差，单独核验单位谱半径。
+    # 临界点存在浮点舍入误差，单独判断谱半径与 1 的差值是否在容差内。
     if abs(omega - cutoff) < 1e-12:
         assert abs(rho - 1) < 1e-12
     else:

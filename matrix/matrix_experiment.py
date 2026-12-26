@@ -141,7 +141,7 @@ def run(A, target, method, schedule, T):
     if np.vdot(eta, bias) > lag_rhs + tol * (1 + lag_rhs) or a * np.vdot(
         eta, steps
     ) > descent_rhs + tol * (1 + abs(descent_rhs)):
-        raise ArithmeticError(f"带权界核验失败 {method}, {schedule}, T={T}")
+        raise ArithmeticError(f"超过加权误差界或累积下降界 {method}, {schedule}, T={T}")
     # 恒步长的点态偏差界不直接套用到变步长。
     mean_bound = ""
     bias_bound = ""
@@ -150,7 +150,7 @@ def run(A, target, method, schedule, T):
         mean_bound = f[0] / (a * eta[0] * T) + ((a + B) * bias_bound + eta[0] * B**2 / 2) / a
         checks.extend([bias.max() - bias_bound, steps.mean() - mean_bound])
     if not np.all(np.isfinite(checks)) or np.max(checks) > tol:
-        raise ArithmeticError(f"不等式核验失败 {method}, {schedule}, T={T}, {checks}")
+        raise ArithmeticError(f"不等式未在指定容差内成立 {method}, {schedule}, T={T}, {checks}")
 
     summary = {
         "method": method,
@@ -250,7 +250,7 @@ def check_saved(out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "results")
-    parser.add_argument("--check", action="store_true", help="仅读回已有 CSV 并复核统计量")
+    parser.add_argument("--check", action="store_true", help="仅读取已有 CSV 并复算统计量")
     args = parser.parse_args()
     if args.check:
         check_saved(args.out)
