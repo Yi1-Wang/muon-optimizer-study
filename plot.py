@@ -227,6 +227,40 @@ def stochastic(out):
     done(fig, out, "stochastic")
 
 
+def stabilized(out):
+    rows = read(A / "stabilized_trace.csv")
+    fig, axes = panels(2.82, 0.39)
+    for ax, beta in zip(axes, [0.0, 0.9]):
+        part = [r for r in rows if float(r["beta"]) == beta and int(r["t"]) <= 96]
+        levels = sorted({float(r["omega"]) for r in part})
+        for level, color, ls in zip(levels, [BLUE, GREEN, RED], ["-", "-.", "--"]):
+            subset = [r for r in part if float(r["omega"]) == level]
+            ax.semilogy(
+                values(subset, "t"),
+                values(subset, "abs_w_over_eps"),
+                color=color,
+                lw=1.45,
+                ls=ls,
+                label=rf"$\omega={level:g}$",
+            )
+        ax.set(xlim=(0, 96), ylim=(1e-14, 2.2e-2))
+        ax.set_xticks([0, 16, 32, 48, 64, 80, 96])
+        ax.set_yticks([1e-14, 1e-11, 1e-8, 1e-5, 1e-2])
+        ax.yaxis.set_minor_locator(NullLocator())
+        ax.set_xlabel(r"已完成的更新次数 $t$" + rf"  （$\beta={beta:g}$）")
+        ax.set_ylabel(r"相对梯度幅值 $|w_t|/\varepsilon$")
+        ax.legend(
+            loc="lower center",
+            ncol=3,
+            bbox_to_anchor=(0.5, 1.014),
+            columnspacing=0.87,
+            handlelength=1.9,
+            handletextpad=0.4,
+            borderpad=0.1,
+        )
+    done(fig, out, "stabilized")
+
+
 def language(out):
     rows = read(L / "curves.csv")
     test = read(L / "paired.csv")
@@ -256,9 +290,7 @@ def language(out):
     ax.set(xlim=(-14, 1219), ylim=(1.5, 4.35))
     ax.set_xticks([0, 300, 600, 900, 1200])
     ax.set_yticks([1.5, 2, 2.5, 3, 3.5, 4])
-    ax.legend(
-        loc="upper right", bbox_to_anchor=(1, 0.99), ncol=2, columnspacing=1.0, borderpad=0.2
-    )
+    ax.legend(loc="upper right", bbox_to_anchor=(1, 0.99), ncol=2, columnspacing=1.0, borderpad=0.2)
     seeds = sorted({int(r["seed"]) for r in test})
     for key in ("muon", "adamw"):
         lab, col, mark, ls = METHOD[key]
@@ -294,5 +326,6 @@ if __name__ == "__main__":
     spectral(args.out)
     deterministic(args.out)
     stochastic(args.out)
+    stabilized(args.out)
     if not args.matrix_only:
         language(args.out)

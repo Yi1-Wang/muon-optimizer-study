@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import cmath
 import csv
 import json
 import statistics as stats
@@ -94,6 +95,45 @@ def matrix(base):
     print("Matrix data consistent.")
 
 
+def stabilized(base):
+    data = rows(base / "stabilized_trace.csv")
+    runs = group(data, "beta", "omega")
+    cases = {(0.0, 0.1), (0.0, 1.8), (0.0, 2.1), (0.9, 0.1), (0.9, 13.0), (0.9, 14.0)}
+    check({(float(b), float(w)) for b, w in runs} == cases, "stabilized runs")
+    eps = 1e-7
+    for (b, w), run in runs.items():
+        beta, omega = float(b), float(w)
+        eta = eps * omega / 3.4445**5
+        trace = 1 + beta - omega * (1 - beta**2)
+        det = beta * (1 - omega * (1 - beta))
+        root = cmath.sqrt(trace * trace - 4 * det)
+        rho = max(abs(trace + root), abs(trace - root)) / 2
+        check(numbers(run, "t") == list(range(513)), "stabilized step order")
+        close(float(run[0]["w"]) / eps, 1e-4, "initial value", 1e-15)
+        check(float(run[0]["m_prev"]) == 0.0, "initial momentum")
+        for t, r in enumerate(run):
+            close(r["rho"], rho, "Jacobian spectral radius")
+            close(float(r["eta"]) / eta, 1, "fixed step")
+            check(float(r["eps"]) == eps, "normalization parameter")
+            x, m = float(r["w"]), float(r["m_prev"])
+            check(
+                isclose(abs(x) / eps, float(r["abs_w_over_eps"]), rel_tol=1e-14),
+                "normalized gradient",
+            )
+            if t == 512:
+                break
+            next_m = (1 - beta) * x + beta * m
+            h = (1 - beta**2) * x + beta**2 * m
+            d = h / (abs(h) + eps)
+            for _ in range(5):
+                d = 3.4445 * d - 4.775 * d**3 + 2.0315 * d**5
+            scale = max(abs(x), abs(m), abs(eta * d))
+            for key, expected in [("m_prev", next_m), ("w", x - eta * d)]:
+                check(abs(float(run[t + 1][key]) - expected) <= 1e-12 * scale, key)
+        print(f"beta={beta:g}  omega={omega:g}  rho={rho:.7f}  |w_512|/eps={abs(x) / eps:.8g}")
+    print("Positive-stabilizer data consistent.")
+
+
 def language(base, do_timing):
     tune = rows(base / "tune.csv")
     paired = rows(base / "paired.csv")
@@ -105,9 +145,7 @@ def language(base, do_timing):
     dev = {r["seed"] for r in tune}
     check(len(dev) == 2 and len(seeds) == 8 and dev.isdisjoint(seeds), "disjoint seeds")
     for subset in group(tune + paired, "seed").values():
-        check(
-            len({(r["init_hash"], r["batches_hash"]) for r in subset}) == 1, "paired RNG streams"
-        )
+        check(len({(r["init_hash"], r["batches_hash"]) for r in subset}) == 1, "paired RNG streams")
         check(
             all(
                 (r["n_param"], r["n_hidden"], r["steps"]) == ("240768", "221184", "1200")
@@ -254,4 +292,5 @@ if __name__ == "__main__":
     parser.add_argument("--skip-timing", action="store_true")
     args = parser.parse_args()
     matrix(args.matrix)
+    stabilized(args.matrix)
     language(args.lm, not args.skip_timing)

@@ -44,3 +44,9 @@ python stochastic_experiment.py --out rerun
 令 $V_t=H_t/(1-\beta^{t+2})=\sum_jw_{tj}G_{t-j}$，$Z_t=\sum_jw_{tj}\xi_{t-j}$。`noise_rms`、`filtered_noise_rms` 和 `drift_rms` 分别记录原噪声 $\xi_t$、动量加权噪声 $Z_t$ 与历史梯度偏差 $V_t-Z_t-g_t$ 的均方根，按 $\sqrt{T^{-1}\sum_{t=0}^{T-1}\|X_t\|_F^2}$ 计算。
 
 `stochastic_summary.csv` 逐预算、逐动量方案给出 16 个随机种子的均值与样本标准差（后缀 `_sd`，分母为 15）。另将跨时间和种子合并计算的加权噪声均方根 `noise_filtered_pooled_rms` 与理论值 `noise_predicted_rms` 对照。脚本复核配对噪声、方向界和原始统计量。双对数斜率仅描述这七个预算的观测趋势，不能据此确定复杂度下界。
+
+## 分母稳定项与固定步长
+
+在本目录执行 `python stabilized_experiment.py --out rerun`。取一维目标 $f(w)=w^2/2$、分母稳定项 $\varepsilon=10^{-7}$、初始值 $w_0=10^{-4}\varepsilon$ 和 $M_{-1}=0$，每次运行 512 步。用 $\omega=3.4445^5 \eta/\varepsilon$ 表示无量纲步长。动量系数为 0 时取 0.1、1.8、2.1，为 0.9 时取 0.1、13、14。
+
+`stabilized_trace.csv` 保存每组的初值和所有更新结果。`rho` 为状态 $(w_t,M_{t-1})$ 在原点的更新映射雅可比矩阵的谱半径，`m_prev` 为当前更新前的动量，`abs_w_over_eps` 为 $|w_t|/\varepsilon$。实际迭代按五步多项式执行。根目录的 `verify.py` 通过特征方程复算谱半径，并逐步核对动量、更新值和梯度幅值。
