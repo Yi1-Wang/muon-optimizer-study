@@ -1,17 +1,15 @@
 """Recompute the directional controls and quadratic identities offline."""
 
-import argparse
 from collections import defaultdict
 from itertools import product
 from math import isfinite, sqrt
-from pathlib import Path
 from statistics import mean, median, stdev
 
-from verify import ROOT, check, close, format_sample, group, numbers, rows
+from .metrics import check, close, format_sample, group, numbers, rows
 
 METHODS = ("muon", "adamw", "fro", "nag")
 DIRECTIONS = ("muon", "adamw", "h")
-NATIVE = dict(zip(METHODS, ("muon", "adamw", "h", "h")))
+NATIVE = dict(zip(METHODS, ("muon", "adamw", "h", "h"), strict=True))
 SHAPES = {"qkv": (288, 96), "proj": (96, 96), "up": (384, 96), "down": (96, 384)}
 LAYERS = {f"b{i}_{role}": dims for i in (1, 2) for role, dims in SHAPES.items()}
 
@@ -24,8 +22,11 @@ def index(records, *fields):
 
 def quadratic(path):
     t = 16384
-    ref = {r["method"]: r for r in rows(path / "matrix_summary.csv")
-           if int(r["T"]) == t and r["schedule"] == "budget"}
+    ref = {
+        r["method"]: r
+        for r in rows(path / "matrix_summary.csv")
+        if int(r["T"]) == t and r["schedule"] == "budget"
+    }
     terms = rows(path / "descent_terms.csv")
     check(sorted(r["method"] for r in terms) == ["ns5", "svd"], "descent terms")
     for r in terms:
@@ -50,8 +51,10 @@ def quadratic(path):
     check(sorted(r["mode"] for r in bounds) == ["fixed", "scheduled"], "noise bounds")
     for r in bounds:
         sample = [x for x in noise if x["mode"] == r["mode"]]
-        check(int(r["T"]) == t and len(set(x["seed"] for x in sample)) == len(sample) == 16,
-              "noise records")
+        check(
+            int(r["T"]) == t and len({x["seed"] for x in sample}) == len(sample) == 16,
+            "noise records",
+        )
         eta = float(r["eta"])
         check(all(float(x["eta"]) == eta for x in sample), "stochastic step size")
         z, lag = [mean(numbers(sample, key)) for key in ("filtered_noise_rms", "drift_rms")]
@@ -62,14 +65,17 @@ def quadratic(path):
         close(r["projection_upper"], upper, "projection upper bound")
         close(r["error_rms_lower"], abs(z - lag), "RMS lower bound")
         close(r["error_rms_upper"], z + lag, "RMS upper bound")
-        print(f"{r['mode']:9} error in [{abs(z-lag):.7f}, {z+lag:.7f}], "
-              f"projection in [{lower:.7f}, {upper:.7f}]")
+        print(
+            f"{r['mode']:9} error in [{abs(z - lag):.7f}, {z + lag:.7f}], "
+            f"projection in [{lower:.7f}, {upper:.7f}]"
+        )
 
 
 def first_step(path, ids, lengths):
     data = rows(path / "initial_direction.csv")
-    spec = index([r for r in rows(path / "spectra.csv") if int(r["k"]) == 1],
-                 "seed", "block", "role")
+    spec = index(
+        [r for r in rows(path / "spectra.csv") if int(r["k"]) == 1], "seed", "block", "role"
+    )
     obs = index(data, "seed", "block", "role")
     check(set(obs) == set(spec) == set(product(ids, ("1", "2"), SHAPES)), "first-step coverage")
     for key, r in obs.items():
@@ -79,7 +85,9 @@ def first_step(path, ids, lengths):
         close(r["e1_fro"], 1 / float(x["h_rank"]), "leading share", 2e-6)
         layer = f"b{key[1]}_{key[2]}"
         check((int(x["rows"]), int(x["cols"])) == SHAPES[key[2]], "layer shape")
-        ratio = float(lengths[key[0], "muon", "1"][layer]) / float(lengths[key[0], "fro", "1"][layer])
+        ratio = float(lengths[key[0], "muon", "1"][layer]) / float(
+            lengths[key[0], "fro", "1"][layer]
+        )
         close(r["muon_to_fro_fro"], ratio, "first-step length ratio", 2e-6)
         relative = sqrt(float(x["h_rank"]) / float(x["ns_rank"]))
         close(r["muon_to_fro_op"], ratio * relative, "first-step spectral ratio", 3e-6)
@@ -102,8 +110,10 @@ def controls(path, ids, paired):
             trace = lengths[s, donor, str(k)]
             values = [float(trace[key]) / sqrt(m) for key, (m, _) in LAYERS.items()]
             ratios.append(max(values) / min(values))
-        print(f"{donor:5} median max/min length per sqrt(rows), {len(ratios)} steps: "
-              f"{median(ratios):.7f}")
+        print(
+            f"{donor:5} median max/min length per sqrt(rows), {len(ratios)} steps: "
+            f"{median(ratios):.7f}"
+        )
     data = rows(path / "matched.csv")
     tab = index(data, "seed", "donor", "direction")
     check(set(tab) == set(product(ids, METHODS, DIRECTIONS)), "incomplete matched grid")
@@ -123,21 +133,27 @@ def controls(path, ids, paired):
             originals += 1
             for key in ("val_ce", "val_acc"):
                 check(abs(float(row[key]) - float(ref[key])) <= 1e-6, "baseline replay")
-    print(f"{originals} baseline replays, {len(data)-originals} transfers; "
-          f"{len(lengths)*len(LAYERS)} recorded lengths, "
-          f"max relative error {max(numbers(data, 'max_rel_norm_error')):.8g}")
+    print(
+        f"{originals} baseline replays, {len(data) - originals} transfers; "
+        f"{len(lengths) * len(LAYERS)} recorded lengths, "
+        f"max relative error {max(numbers(data, 'max_rel_norm_error')):.8g}"
+    )
     for d in DIRECTIONS:
         diff = [float(tab[s, "nag", d]["val_ce"]) - float(tab[s, "fro", d]["val_ce"]) for s in ids]
-        print(f"{d:5} direction, NAG - Fro lengths: {format_sample(diff)}, "
-              f"positive in {sum(x > 0 for x in diff)}/{len(ids)}")
+        print(
+            f"{d:5} direction, NAG - Fro lengths: {format_sample(diff)}, "
+            f"positive in {sum(x > 0 for x in diff)}/{len(ids)}"
+        )
     for donor in METHODS:
         loss = {d: [float(tab[s, donor, d]["val_ce"]) for s in ids] for d in DIRECTIONS}
         cells = [f"{d}: {mean(v):.3f} +/- {stdev(v):.3f}" for d, v in loss.items()]
         print(f"{donor:5} lengths  " + "    ".join(cells))
         for d in ("adamw", "h"):
-            diff = [a - b for a, b in zip(loss[d], loss["muon"])]
-            print(f"      {d} - muon: {format_sample(diff)}; "
-                  f"positive in {sum(x > 0 for x in diff)}/{len(ids)}")
+            diff = [a - b for a, b in zip(loss[d], loss["muon"], strict=True)]
+            print(
+                f"      {d} - muon: {format_sample(diff)}; "
+                f"positive in {sum(x > 0 for x in diff)}/{len(ids)}"
+            )
 
 
 def timing(path, ids):
@@ -145,47 +161,44 @@ def timing(path, ids):
     curve = index(rows(path / "curves.csv"), "seed", "method", "step")
     gap = defaultdict(list)
     contrasts = []
+
+    def val(seed, method, k):
+        return float(curve[seed, method, str(k)]["val_ce"])
+
+    def elapsed(seed, method, k, field="total_ns"):
+        return sum(int(x[field]) for x in trace[seed, method][:k])
+
+    visits = range(50, 1201, 50)
     for s in ids:
-        def val(method, k):
-            return float(curve[s, method, str(k)]["val_ce"])
-
-        def elapsed(method, k, field="total_ns"):
-            return sum(int(x[field]) for x in trace[s, method][:k])
-
-        visits = range(50, 1201, 50)
         for method in ("muon", "adamw"):
             check(numbers(trace[s, method], "k") == list(range(1, 1201)), "timing order")
         for k in visits:
-            gap[k].append(val("adamw", k) - val("muon", k))
-        hits = [next((k for k in visits if val(m, k) < 2), None) for m in ("muon", "adamw")]
+            gap[k].append(val(s, "adamw", k) - val(s, "muon", k))
+        hits = [next((k for k in visits if val(s, m, k) < 2), None) for m in ("muon", "adamw")]
         if None in hits:
             continue
         km, ka = hits
-        prefix = elapsed("muon", km) - elapsed("adamw", km)
-        update = elapsed("muon", km, "optimizer_ns") - elapsed("adamw", km, "optimizer_ns")
-        extra = elapsed("adamw", ka) - elapsed("adamw", km)
-        net = elapsed("adamw", ka) - elapsed("muon", km)
+        prefix = elapsed(s, "muon", km) - elapsed(s, "adamw", km)
+        update = elapsed(s, "muon", km, "optimizer_ns") - elapsed(s, "adamw", km, "optimizer_ns")
+        extra = elapsed(s, "adamw", ka) - elapsed(s, "adamw", km)
+        net = elapsed(s, "adamw", ka) - elapsed(s, "muon", km)
         check(net == extra - prefix, "elapsed time decomposition")
         contrasts.append((ka - km, prefix / 1e9, update / 1e9, extra / 1e9, net / 1e9))
     peak = max(gap, key=lambda k: mean(gap[k]))
     print(f"Largest mean validation gap at step {peak}: {mean(gap[peak]):.7f}")
     print(f"Both passed the threshold: {len(contrasts)}/{len(ids)}")
     labels = ("extra steps", "common prefix (s)", "optimizer part (s)", "extra (s)", "net (s)")
-    for label, values in zip(labels, zip(*contrasts)):
+    for label, values in zip(labels, zip(*contrasts, strict=True), strict=False):
         print(f"{label}: mean {mean(values):.7f}, range [{min(values):.7f}, {max(values):.7f}]")
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--matrix", type=Path, default=ROOT / "matrix" / "results")
-    parser.add_argument("--lm", type=Path, default=ROOT / "lm" / "results")
-    args = parser.parse_args()
-    quadratic(args.matrix)
-    pairs = index(rows(args.lm / "paired.csv"), "seed", "method")
+def verify(matrix_dir, lm_dir):
+    quadratic(matrix_dir)
+    pairs = index(rows(lm_dir / "paired.csv"), "seed", "method")
     ids = sorted({s for s, method in pairs})
     check(len(ids) == 8 and set(pairs) == set(product(ids, METHODS)), "baseline coverage")
     for s in ids:
         for key in ("init_hash", "batches_hash"):
             check(len({pairs[s, m][key] for m in METHODS}) == 1, key)
-    controls(args.lm, ids, pairs)
-    timing(args.lm, ids)
+    controls(lm_dir, ids, pairs)
+    timing(lm_dir, ids)

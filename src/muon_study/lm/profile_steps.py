@@ -6,16 +6,15 @@ the full optimizer step. No validation, logging, SVD or data download is timed.
 
 from __future__ import annotations
 
-import argparse
 import csv
 import json
 import statistics
-from pathlib import Path
 from time import perf_counter_ns
 
-import experiment as e
 import torch
 import torch.nn.functional as F
+
+from . import experiment as e
 
 WARMUP, TIMED = e.WARM, e.UPDATES - e.WARM
 LEVEL = 2.0  # Descriptive validation milestone; not used for selection or stopping.
@@ -26,7 +25,7 @@ ROLES = ("qkv", "proj", "up", "down")
 @torch.no_grad()
 def singular_values(seed, k, opt):
     rows = []
-    for j, (p, buf) in enumerate(zip(opt.hidden, opt.buf)):
+    for j, (p, buf) in enumerate(zip(opt.hidden, opt.buf, strict=True)):
         h = torch.lerp(p.grad, buf, e.BETA)  # buf has already been updated
         raw = torch.linalg.svdvals(h.double())
         out = torch.linalg.svdvals(e.ns5(h).double())
@@ -164,11 +163,3 @@ def run(root, threads):
             "median stable rank",
             *[statistics.median(r[f] for r in grp) for f in ("h_rank", "ns_rank")],
         )
-
-
-if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--out", type=Path, default=e.HERE / "results")
-    ap.add_argument("--threads", type=int, default=2)
-    args = ap.parse_args()
-    run(args.out, args.threads)

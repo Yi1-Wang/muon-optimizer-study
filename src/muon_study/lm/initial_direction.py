@@ -1,14 +1,15 @@
 """Replay the first paired minibatch and compare hidden-matrix updates."""
 
-import argparse
 import csv
 import math
-from pathlib import Path
 from statistics import median
 
-import experiment as e
 import torch
 from torch.nn import functional as F
+
+from muon_study.paths import LM_RESULTS
+
+from . import experiment as e
 
 
 def measure(g, peaks):
@@ -40,7 +41,7 @@ def measure(g, peaks):
 
 
 def run(out):
-    source = out if (out / "paired.csv").is_file() else e.HERE / "results"
+    source = out if (out / "paired.csv").is_file() else LM_RESULTS
     with (source / "paired.csv").open(encoding="utf-8", newline="") as f:
         paired = list(csv.DictReader(f))
     train, _, _, vocab = e.load_data()
@@ -68,9 +69,3 @@ def run(out):
     print(f"{len(rows)} matrices, first-step medians")
     for key in list(rows[0])[3:]:
         print(f"{key}: {median(r[key] for r in rows):.8f}")
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=e.HERE / "results")
-    run(parser.parse_args().out)

@@ -2,23 +2,17 @@
 
 from __future__ import annotations
 
-import argparse
 import csv
-import os
-from pathlib import Path
-
-for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "BLIS_NUM_THREADS"):
-    os.environ[key] = "1"
 
 import numpy as np
+
+from .optimizers import NORM, P, Q, R, ns5, polar
 
 ROWS, COLS, SEED = 16, 32, 20261226
 BETA, SCALE = 0.9, 0.25
 BUDGETS = [2**k for k in range(8, 17)]
 TRACE_T = 2**14
 TAIL = 1024
-P, Q, R = 3.4445, -4.7750, 2.0315
-NORM = np.linalg.norm
 
 
 def problem():
@@ -34,27 +28,6 @@ def problem():
     target /= NORM(target)
     np.testing.assert_allclose(np.linalg.eigvalsh(A), lam[::-1], rtol=1e-12, atol=1e-15)
     return A, target
-
-
-def ns5(H):
-    """宽矩阵用左 Gram 矩阵，竖长矩阵先转置。"""
-    if H.shape[0] > H.shape[1]:
-        return ns5(H.T).T
-    norm = NORM(H)
-    if norm == 0:
-        return np.zeros_like(H)
-    X = H / norm
-    for _ in range(5):
-        S = X @ X.T
-        X = P * X + (Q * S + R * (S @ S)) @ X
-    return X
-
-
-def polar(H):
-    """数值秩内的极因子。秩亏时将零奇异值对应分量置零。"""
-    U, s, Vt = np.linalg.svd(H, full_matrices=False)
-    keep = s > s[0] * max(H.shape) * np.finfo(H.dtype).eps
-    return U[:, keep] @ Vt[keep]
 
 
 def check_operators(A, target):
@@ -213,7 +186,7 @@ def experiment(out):
     with (out / "matrix_trace.csv").open("w", encoding="utf-8", newline="") as h:
         writer = csv.writer(h)
         writer.writerow(traces)
-        writer.writerows(zip(*traces.values()))
+        writer.writerows(zip(*traces.values(), strict=True))
     check_saved(out)
 
 
@@ -245,14 +218,3 @@ def check_saved(out):
         }
         for col, value in values.items():
             np.testing.assert_allclose(float(row[col]), value, rtol=1e-13, atol=1e-15)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "results")
-    parser.add_argument("--check", action="store_true", help="仅读取已有 CSV 并复算统计量")
-    args = parser.parse_args()
-    if args.check:
-        check_saved(args.out)
-    else:
-        experiment(args.out)

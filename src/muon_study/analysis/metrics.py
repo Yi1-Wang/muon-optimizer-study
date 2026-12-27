@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import cmath
 import csv
 import json
@@ -10,9 +9,7 @@ import statistics as stats
 from collections import defaultdict
 from itertools import pairwise
 from math import exp, isclose, log, sqrt
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
 NAMES = ["muon", "adamw", "fro", "nag"]
 
 
@@ -265,7 +262,7 @@ def language(base, do_timing):
         )
     m = numbers(result["muon"], "test_ce")
     a = numbers(result["adamw"], "test_ce")
-    diff = [x - y for x, y in zip(a, m)]
+    diff = [x - y for x, y in zip(a, m, strict=True)]
     print("Paired AdamW - Muon CE", format_sample(diff), "range", min(diff), max(diff))
     print("PPL reduction (%)", 100 * (1 - stats.mean(map(exp, m)) / stats.mean(map(exp, a))))
     print(
@@ -298,7 +295,7 @@ def timing(base, paired, curves):
         check(warm == 60 and int(r["timed"]) == 1140, "time window")
         total = numbers(run, "total_ns")
         update = numbers(run, "optimizer_ns")
-        check(all(0 < u < t for t, u in zip(total, update)), "invalid duration")
+        check(all(0 < u < t for t, u in zip(total, update, strict=True)), "invalid duration")
         close(stats.mean(total[warm:]) / 1e6, r["step_ms"], "step time")
         close(stats.mean(update[warm:]) / 1e6, r["update_ms"], "optimizer time")
         close(sum(total) / 1e9, r["train_s"], "training duration")
@@ -366,14 +363,3 @@ def timing(base, paired, curves):
             ]
             print("First-step Muon/Fro median norm ratio without shrinkage", stats.median(ratios))
     print("Timing and spectra consistent.")
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--matrix", type=Path, default=ROOT / "matrix" / "results")
-    parser.add_argument("--lm", type=Path, default=ROOT / "lm" / "results")
-    parser.add_argument("--skip-timing", action="store_true")
-    args = parser.parse_args()
-    matrix(args.matrix)
-    stabilized(args.matrix)
-    language(args.lm, not args.skip_timing)

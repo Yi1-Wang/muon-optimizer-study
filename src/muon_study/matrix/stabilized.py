@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import argparse
 import csv
 from pathlib import Path
 
-# isort: off
-from matrix_experiment import P, Q, R
 import numpy as np
-# isort: on
+
+from .optimizers import P, Q, R
 
 EPS = 1e-7
 K = P**5
@@ -46,7 +44,7 @@ def simulate(beta: float, omega: float):
         w, previous = w - eta * d, m
 
 
-def main(out: Path):
+def experiment(out: Path):
     out.mkdir(parents=True, exist_ok=True)
     with (out / "stabilized_trace.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
@@ -61,9 +59,3 @@ def main(out: Path):
                     f"beta={beta:g}  omega={omega:g}  eta={rows[0][3]:.9g}  rho={rows[0][4]:.8f}",
                     *(f"t={t}: {rows[t][-1]:.8e}" for t in (32, 128, STEPS)),
                 )
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "results")
-    main(parser.parse_args().out)

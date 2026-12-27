@@ -1,9 +1,18 @@
+# Python
 __pycache__/
 *.py[cod]
 .venv/
 .ruff_cache/
-lm/input.txt
-lm/results/runs/
-figures/
-rerun/
-smoke/
+.pytest_cache/
+*.egg-info/
+
+# Cached third-party corpus and locally generated outputs
+/data/tiny_shakespeare/input.txt
+/results/figures/
+/results/rerun/
+**/runs/
+
+# Optional output locations used in older commands
+/figures/
+/rerun/
+/smoke/

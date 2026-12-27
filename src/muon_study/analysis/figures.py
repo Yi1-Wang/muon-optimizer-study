@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import argparse
 import csv
-from pathlib import Path
 
 import matplotlib as mpl
 
@@ -14,8 +12,6 @@ from matplotlib import font_manager
 from matplotlib import pyplot as plt
 from matplotlib.ticker import FixedLocator, NullFormatter, NullLocator
 
-ROOT = Path(__file__).resolve().parent
-A, L = ROOT / "matrix" / "results", ROOT / "lm" / "results"
 BLUE, RED, GREEN, PURPLE = "#15527d", "#bb5223", "#00796e", "#785693"
 INK, RULE, GRAY = "#000000", "#d8d8d8", "#555555"
 METHOD = {
@@ -103,7 +99,7 @@ def values(rows, key):
     return np.array([float(r[key]) for r in rows])
 
 
-def done(fig, out, name):
+def save_figure(fig, out, name, png):
     if len(fig.axes) == 2:
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
@@ -127,7 +123,7 @@ def done(fig, out, name):
         pad_inches=0.035,
         metadata={"Creator": "Matplotlib", "CreationDate": None, "ModDate": None},
     )
-    if args.png:
+    if png:
         fig.savefig(out / (name + ".png"), dpi=185, bbox_inches="tight", pad_inches=0.035)
     plt.close(fig)
 
@@ -159,7 +155,7 @@ def top_legend(ax, ncol=2):
     )
 
 
-def spectral(out):
+def spectral(out, *, png=False):
     x = np.geomspace(1e-5, 1.0, 8501)
     y = x.copy()
     fig, ax = plt.subplots(figsize=(6.45, 2.47))
@@ -178,11 +174,11 @@ def spectral(out):
     ax.set_xlabel(r"归一化奇异值 $s=\sigma_i/\Vert H\Vert_{\mathrm{F}}$")
     ax.set_ylabel("输出奇异值")
     top_legend(ax, 3)
-    done(fig, out, "spectrum")
+    save_figure(fig, out, "spectrum", png)
 
 
-def deterministic(out):
-    rows = read(A / "matrix_summary.csv")
+def deterministic(source, out, *, png=False):
+    rows = read(source / "matrix_summary.csv")
     fig, (ax, bx) = panels(2.60, 0.42)
     for method, lab, col, marker, ls in [
         ("ns5", "五步 NS", BLUE, "o", "-"),
@@ -198,7 +194,7 @@ def deterministic(out):
     ax.set_ylabel(r"缩放后的均值 $\sqrt{T}\,\bar g_T$")
     budgets(ax, t)
     top_legend(ax)
-    tr = np.genfromtxt(A / "matrix_trace.csv", delimiter=",", names=True)
+    tr = np.genfromtxt(source / "matrix_trace.csv", delimiter=",", names=True)
     for key, lab, col, ls in [("fixed", "固定步长", RED, "--"), ("decay", "递减步长", BLUE, "-")]:
         raw = tr[f"ns5_{key}_grad"][:-1]
         curve = raw.reshape(-1, 128).mean(axis=1)
@@ -210,11 +206,11 @@ def deterministic(out):
     bx.set_xlabel("已完成的更新次数")
     bx.set_ylabel("梯度范数的分段均值")
     top_legend(bx)
-    done(fig, out, "deterministic")
+    save_figure(fig, out, "deterministic", png)
 
 
-def stochastic(out):
-    rows = read(A / "stochastic_summary.csv")
+def stochastic(source, out, *, png=False):
+    rows = read(source / "stochastic_summary.csv")
     fig, (ax, bx) = panels(2.50, 0.42)
     for mode, lab, col, marker, ls in [
         ("scheduled", r"$\beta=1-T^{-1/2}$", BLUE, "o", "-"),
@@ -241,13 +237,13 @@ def stochastic(out):
         a.set_ylabel(lab)
         budgets(a, t)
         top_legend(a)
-    done(fig, out, "stochastic")
+    save_figure(fig, out, "stochastic", png)
 
 
-def stabilized(out):
-    rows = read(A / "stabilized_trace.csv")
+def stabilized(source, out, *, png=False):
+    rows = read(source / "stabilized_trace.csv")
     fig, axes = panels(2.68, 0.39)
-    for ax, beta in zip(axes, [0.0, 0.9]):
+    for ax, beta in zip(axes, [0.0, 0.9], strict=True):
         part = [r for r in rows if float(r["beta"]) == beta and int(r["t"]) <= 96]
         levels = sorted({float(r["omega"]) for r in part})
         for level, color, ls in zip(
@@ -278,12 +274,12 @@ def stabilized(out):
             handletextpad=0.4,
             borderpad=0.1,
         )
-    done(fig, out, "stabilized")
+    save_figure(fig, out, "stabilized", png)
 
 
-def language(out):
-    rows = read(L / "curves.csv")
-    test = read(L / "paired.csv")
+def language(source, out, *, png=False):
+    rows = read(source / "curves.csv")
+    test = read(source / "paired.csv")
     fig, (ax, bx) = panels(2.75, 0.38)
     for key, (label, col, mark, ls) in METHOD.items():
         subset = [r for r in rows if r["method"] == key]
@@ -341,24 +337,4 @@ def language(out):
         framealpha=1.0,
         edgecolor="none",
     )
-    done(fig, out, "language")
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=ROOT / "figures")
-    parser.add_argument("--matrix", type=Path, default=A, help="directory of matrix CSV files")
-    parser.add_argument("--lm", type=Path, default=L, help="directory of language-model CSV files")
-    parser.add_argument("--font", type=Path)
-    parser.add_argument("--png", action="store_true")
-    parser.add_argument("--matrix-only", action="store_true")
-    args = parser.parse_args()
-    A, L = args.matrix, args.lm
-    args.out.mkdir(parents=True, exist_ok=True)
-    theme(args.font)
-    spectral(args.out)
-    deterministic(args.out)
-    stochastic(args.out)
-    stabilized(args.out)
-    if not args.matrix_only:
-        language(args.out)
+    save_figure(fig, out, "language", png)

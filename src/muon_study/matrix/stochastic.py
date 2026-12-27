@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import argparse
 import csv
-from pathlib import Path
 
-# matrix_experiment 在首次导入 NumPy 前将 BLAS 线程数设为 1。
-# isort: off
-from matrix_experiment import P, Q, R, ns5, problem
 import numpy as np
-# isort: on
+
+from .deterministic import problem
+from .optimizers import fro, ns5, ns5_batch
 
 BUDGETS = [2**k for k in range(8, 15)]
 SEEDS = list(range(10001, 10017))
@@ -26,20 +23,6 @@ METRICS = (
     "filtered_noise_rms",
     "drift_rms",
 )
-
-
-def fro(X):
-    return np.sqrt(np.einsum("...ij,...ij->...", X, X))
-
-
-def ns5_batch(H):
-    """各实验分别归一化。最后两维是 16×32 矩阵。"""
-    hn = fro(H)[..., None, None]
-    X = np.divide(H, hn, out=np.zeros_like(H), where=hn != 0)
-    for _ in range(5):
-        S = X @ X.swapaxes(-1, -2)
-        X = P * X + (Q * S + R * (S @ S)) @ X
-    return X
 
 
 def parameters(T):
@@ -244,14 +227,3 @@ def experiment(out):
     write_csv(out / "stochastic_seeds.csv", rows)
     write_csv(out / "stochastic_summary.csv", summary)
     check_saved(out)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "results")
-    parser.add_argument("--check", action="store_true", help="从各条轨迹的 CSV 记录复算统计量")
-    args = parser.parse_args()
-    if args.check:
-        check_saved(args.out)
-    else:
-        experiment(args.out)

@@ -6,59 +6,90 @@ Uses PyTorch's CPU kernels. No accelerator, tokenizer or pretrained weights need
 
 from __future__ import annotations
 
-import argparse
 import csv
 import hashlib
 import json
 import math
 import multiprocessing as mp
-import os
 import statistics
-import sys
 import time
 import urllib.request
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
-    os.environ[key] = "1"
-
 import torch
 import torch.nn.functional as F
-from torch import nn
 
-HERE = Path(__file__).resolve().parent
+from muon_study.paths import CORPUS_PATH
+
+from .config import (
+    ADAM_BETAS,
+    AUX_LR,
+    BATCH,
+    BETA,
+    BLOCKS,
+    EVERY,
+    EXTRA,
+    GRID,
+    HEADS,
+    INITIAL,
+    LENGTH,
+    PAIRED,
+    SHRINK,
+    TUNING,
+    UPDATES,
+    WARM,
+    D,
+)
+from .model import Block, Model
+from .optimizers import Update, ns5, schedule
+
+# The training and replay modules share this interface.
+__all__ = [
+    "ADAM_BETAS",
+    "AUX_LR",
+    "BATCH",
+    "BETA",
+    "BLOCKS",
+    "EVERY",
+    "EXTRA",
+    "GRID",
+    "HEADS",
+    "INITIAL",
+    "LENGTH",
+    "PAIRED",
+    "SHRINK",
+    "TUNING",
+    "UPDATES",
+    "WARM",
+    "Block",
+    "D",
+    "Model",
+    "Update",
+    "data_hash",
+    "evaluate",
+    "export_csv",
+    "fetch",
+    "load_data",
+    "ns5",
+    "run",
+    "sample_starts",
+    "schedule",
+    "setup",
+    "single",
+]
+
 URL = "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt"
 DIGEST = "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed"
-D, HEADS, BLOCKS, LENGTH, BATCH = 96, 4, 2, 64, 16
-UPDATES, WARM, EVERY = 1200, 60, 50
-BETA, AUX_LR, SHRINK = 0.90, 0.003, 0.0001
-ADAM_BETAS = (0.9, 0.95)
-TUNING = [811, 823]
-PAIRED = [101, 103, 107, 109, 113, 127, 131, 137]
-# Five initial candidates; two additional points per method were chosen
-# using validation results only. Replays can evaluate the union in one pass.
-INITIAL = {
-    "muon": [0.0025, 0.005, 0.01, 0.02, 0.04],
-    "adamw": [0.0005, 0.001, 0.002, 0.004, 0.008],
-    "nag": [0.005, 0.015, 0.045, 0.135, 0.405],
-    "fro": [0.000625, 0.00125, 0.0025, 0.005, 0.01],
-}
-EXTRA = {
-    "muon": [0.03, 0.08],
-    "adamw": [0.003, 0.006],
-    "nag": [0.03, 0.075],
-    "fro": [0.0035, 0.0075],
-}
-GRID = {key: sorted(vals + EXTRA[key]) for key, vals in INITIAL.items()}
 
 
 def fetch():
-    path = HERE / "input.txt"
+    path = CORPUS_PATH
     raw = path.read_bytes() if path.exists() else urllib.request.urlopen(URL, timeout=60).read()
     if hashlib.sha256(raw).hexdigest() != DIGEST:
         raise ValueError("Unexpected corpus. Use the original raw bytes without CRLF conversion.")
     if not path.exists():
+        path.parent.mkdir(exist_ok=True, parents=True)
         path.write_bytes(raw)
     return raw
 
@@ -74,112 +105,6 @@ def load_data():
     return data[:i], data[i:j], data[j:], len(chars)
 
 
-class Block(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.ln1, self.ln2 = nn.LayerNorm(D), nn.LayerNorm(D)
-        self.qkv = nn.Linear(D, 3 * D, bias=False)
-        self.proj = nn.Linear(D, D, bias=False)
-        self.up, self.down = nn.Linear(D, 4 * D, bias=False), nn.Linear(4 * D, D, bias=False)
-
-    def forward(self, x):
-        b, t, _ = x.shape
-        q, k, v = (
-            self.qkv(self.ln1(x)).view(b, t, 3, HEADS, D // HEADS).permute(2, 0, 3, 1, 4).unbind()
-        )
-        attn = F.scaled_dot_product_attention(q, k, v, is_causal=True, dropout_p=0.0)
-        x = x + self.proj(attn.transpose(1, 2).contiguous().view(b, t, D))
-        return x + self.down(F.gelu(self.up(self.ln2(x))))
-
-
-class Model(nn.Module):
-    def __init__(self, vocab):
-        super().__init__()
-        self.token = nn.Embedding(vocab, D)
-        self.pos = nn.Embedding(LENGTH, D)
-        self.blocks = nn.Sequential(*[Block() for _ in range(BLOCKS)])
-        self.norm = nn.LayerNorm(D)
-        self.head = nn.Linear(D, vocab, bias=False)
-        for module in self.modules():
-            if isinstance(module, (nn.Linear, nn.Embedding)):
-                nn.init.normal_(module.weight, std=0.02)
-
-    def groups(self):
-        hidden = [p for p in self.blocks.parameters() if p.ndim == 2]
-        handles = {id(p) for p in hidden}
-        aux = [p for p in self.parameters() if id(p) not in handles]
-        assert len(hidden) == 4 * BLOCKS and len(hidden) + len(aux) == len(list(self.parameters()))
-        return hidden, aux
-
-    def forward(self, x):
-        h = self.token(x) + self.pos(torch.arange(x.size(1)))
-        return self.head(self.norm(self.blocks(h)))
-
-
-def ns5(h):
-    """Reference quintic evaluated in float32; shape factor is applied in step()."""
-    transposed = h.size(0) > h.size(1)
-    x = h.T if transposed else h
-    x = x / (x.norm() + 1e-7)
-    for _ in range(5):
-        a = x @ x.T
-        x = 3.4445 * x + (-4.775 * a + 2.0315 * (a @ a)) @ x
-    return x.T if transposed else x
-
-
-class Update:
-    """Same relative shrinkage for hidden matrices in all four methods."""
-
-    def __init__(self, model, method, peak):
-        self.method, self.peak = method, peak
-        self.hidden, aux = model.groups()
-        self.aux = torch.optim.AdamW(
-            aux, lr=AUX_LR, betas=ADAM_BETAS, eps=1e-8, weight_decay=0.0, foreach=False
-        )
-        if method == "adamw":
-            self.adam = torch.optim.AdamW(
-                self.hidden,
-                lr=peak,
-                betas=ADAM_BETAS,
-                eps=1e-8,
-                weight_decay=SHRINK / peak,
-                foreach=False,
-            )
-        else:
-            self.buf = [torch.zeros_like(p) for p in self.hidden]
-
-    @torch.no_grad()
-    def step(self, multiplier):
-        self.aux.param_groups[0]["lr"] = AUX_LR * multiplier
-        self.aux.step()
-        eta = self.peak * multiplier
-        if self.method == "adamw":
-            self.adam.param_groups[0]["lr"] = eta
-            self.adam.step()
-            return
-        for p, buf in zip(self.hidden, self.buf):
-            g = p.grad
-            buf.lerp_(g, 1 - BETA)
-            h = torch.lerp(g, buf, BETA)
-            m, n = h.shape
-            if self.method == "muon":
-                direction = ns5(h) * math.sqrt(max(1, m / n))
-            elif self.method == "fro":
-                direction = h / (h.norm() + 1e-7) * math.sqrt(m)
-            elif self.method == "nag":
-                direction = h / (1 - BETA)
-            else:
-                raise ValueError(self.method)
-            p.mul_(1 - SHRINK * multiplier).add_(direction, alpha=-eta)
-
-
-def schedule(k):
-    """k=1,...,UPDATES. Linear warmup then cosine from 1 to 0.1."""
-    if k <= WARM:
-        return k / WARM
-    return 0.55 + 0.45 * math.cos(math.pi * (k - WARM) / (UPDATES - WARM))
-
-
 @torch.no_grad()
 def evaluate(model, data):
     # Reset context every LENGTH inputs and keep all targets up to the final full block.
@@ -187,7 +112,7 @@ def evaluate(model, data):
     x, y = data[:n].view(-1, LENGTH), data[1 : n + 1].view(-1, LENGTH)
     total, correct = 0.0, 0
     model.eval()
-    for xb, yb in zip(x.split(64), y.split(64)):
+    for xb, yb in zip(x.split(64), y.split(64), strict=True):
         logits = model(xb)
         total += F.cross_entropy(logits.flatten(0, 1), yb.flatten(), reduction="sum").item()
         correct += (logits.argmax(-1) == yb).sum().item()
@@ -335,25 +260,3 @@ def run(phase, args, selected=None):
             print(key, [(p, round(mean_loss(p), 6)) for p in candidates], "selected", result[key])
         (root / "selected.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         return result
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=["smoke", "tune", "paired", "all"])
-    parser.add_argument("--out", type=Path, default=HERE / "results")
-    parser.add_argument("--workers", type=int, default=1)
-    parser.add_argument("--threads", type=int, default=2)
-    parser.add_argument("--resume", action="store_true", help="Use only with matching settings.")
-    args = parser.parse_args()
-    fetch()
-    print(
-        f"python {sys.version.split()[0]}, torch {torch.__version__}, workers={args.workers}",
-        flush=True,
-    )
-    if args.phase == "all":
-        best = run("tune", args)
-        run("paired", args, best)
-    elif args.phase == "paired":
-        run("paired", args, json.loads((args.out / "selected.json").read_text(encoding="utf-8")))
-    else:
-        run(args.phase, args)

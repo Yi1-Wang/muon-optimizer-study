@@ -1,24 +1,23 @@
-"""Control hidden-matrix update lengths, keeping directions endogenous.
+"""Compare update directions at fixed per-matrix lengths.
 
-Run after experiment.py all. Use only training and validation data. Each donor
-is the exact original optimizer. At every step, save the Frobenius lengths
-of its eight data updates before weight decay. For the other two directions,
-restart from the same initialization, evaluate each direction on its OWN
-trajectory and transfer only the donor lengths. No test-set evaluation.
+The original optimizer supplies the eight Frobenius lengths at each step,
+excluding weight decay. Each alternative starts from the same weights and
+computes directions on its own trajectory. Only the lengths are shared.
+Evaluation uses the validation split.
 """
+
 from __future__ import annotations
 
-import argparse
 import csv
 import json
 import math
 import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor
-from pathlib import Path
 
-import experiment as e
 import torch
 import torch.nn.functional as F
+
+from . import experiment as e
 
 DONORS = ("muon", "adamw", "fro", "nag")
 DIRECTIONS = ("muon", "adamw", "h")
@@ -60,7 +59,7 @@ def update(opt, k, target):
     old = [p.clone().mul_(decay) for p in opt.hidden]
     opt.step(u)
     lengths, worst = [], 0.0
-    for j, (p, base) in enumerate(zip(opt.hidden, old)):
+    for j, (p, base) in enumerate(zip(opt.hidden, old, strict=True)):
         direction = raw_direction(opt, j, k)
         norm = direction.norm().item()
         if not (norm > 0 and math.isfinite(norm)):
@@ -103,12 +102,22 @@ def trial(data, seed, donor, method, rates, reference, target):
     ce, acc = e.evaluate(model, val)
     if not math.isfinite(ce):
         raise ArithmeticError("Nonfinite held-out loss")
-    if target is None:
-        if abs(ce - float(reference["val_ce"])) > 1e-6 or abs(acc - float(reference["val_acc"])) > 1e-6:
-            raise ValueError("Baseline differs. Use the same build and thread count as paired.csv.")
-    row = dict(seed=seed, donor=donor, direction=NATIVE[method], original=int(target is None),
-               steps=e.UPDATES, val_ce=ce, val_acc=acc, max_rel_norm_error=error,
-               init_hash=idx, batches_hash=reference["batches_hash"])
+    if target is None and (
+        abs(ce - float(reference["val_ce"])) > 1e-6 or abs(acc - float(reference["val_acc"])) > 1e-6
+    ):
+        raise ValueError("Baseline differs. Use the same build and thread count as paired.csv.")
+    row = {
+        "seed": seed,
+        "donor": donor,
+        "direction": NATIVE[method],
+        "original": int(target is None),
+        "steps": e.UPDATES,
+        "val_ce": ce,
+        "val_acc": acc,
+        "max_rel_norm_error": error,
+        "init_hash": idx,
+        "batches_hash": reference["batches_hash"],
+    }
     print(f"{seed} {donor} {NATIVE[method]} val={ce:.6f} maxerr={error:.2g}", flush=True)
     return row, history
 
@@ -125,7 +134,9 @@ def group(job):
         native, trace = trial(data, seed, donor, donor, rates, ref[donor], None)
         rows.append(native)
         for k, lengths in enumerate(trace, 1):
-            profiles.append(dict(seed=seed, donor=donor, k=k, **dict(zip(ROLES, lengths))))
+            profiles.append(
+                dict(seed=seed, donor=donor, k=k, **dict(zip(ROLES, lengths, strict=True)))
+            )
         for tag in DIRECTIONS:
             if tag != NATIVE[donor]:
                 # Fro and NAG have the same unit direction for a given H.
@@ -145,12 +156,3 @@ def run(root, threads, workers):
             groups = list(pool.map(group, jobs))
     e.export_csv(root / "matched.csv", [r for rows, _ in groups for r in rows])
     e.export_csv(root / "lengths.csv", [r for _, profiles in groups for r in profiles])
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=e.HERE / "results")
-    parser.add_argument("--threads", type=int, default=2)
-    parser.add_argument("--workers", type=int, default=1)
-    args = parser.parse_args()
-    run(args.out, args.threads, args.workers)
