@@ -76,20 +76,23 @@ python verify_controls.py
 python plot.py --out figures --png
 ```
 
-输出位于 `figures/`，省略 `--png` 时只生成矢量 PDF。报告使用其中四幅，另附的 `stabilized.pdf` 给出分母稳定项为正时的标量轨迹。
+输出位于 `figures/`。省略 `--png` 时只生成矢量 PDF。报告采用三幅图。另有两幅补充图，`stochastic.pdf` 比较两种动量系数，`stabilized.pdf` 显示归一化分母加上正数后的一维迭代轨迹。
 
 ### 报告图表与数据文件
 
-| 报告位置 | 数据来源 | 输出或统计量 |
+| 报告位置 | 计算依据 | 取值方法或输出文件 |
 | --- | --- | --- |
-| 图02.01 | [plot.py](plot.py) 中的 `spectral` 函数 | `spectrum.pdf` |
-| 表05.01、图05.01 | [matrix_summary.csv](matrix/results/matrix_summary.csv)、[matrix_trace.csv](matrix/results/matrix_trace.csv) | 梯度范数、目标函数值，`deterministic.pdf` |
-| 表05.02、图05.02 | [stochastic_summary.csv](matrix/results/stochastic_summary.csv)、[stochastic_seeds.csv](matrix/results/stochastic_seeds.csv) | 两种动量取法下的平均梯度范数，`stochastic.pdf` |
-| 表05.03 | [tune.csv](lm/results/tune.csv)、[selected.json](lm/results/selected.json) | 峰值学习率及平均验证交叉熵 |
-| 第 5.3 节 | [initial_direction.csv](lm/results/initial_direction.csv)、[spectra.csv](lm/results/spectra.csv) | 首步能量占比、变换前后的稳定秩 |
-| 表05.04、图05.03 | [paired.csv](lm/results/paired.csv)、[curves.csv](lm/results/curves.csv) | 测试指标和验证曲线，`language.pdf` |
-| 表05.05 | [matched.csv](lm/results/matched.csv)、[lengths.csv](lm/results/lengths.csv) | 逐步匹配更新长度后的验证交叉熵 |
-| 表05.06 | [timing.csv](lm/results/timing.csv)、[step_times.csv](lm/results/step_times.csv)、[curves.csv](lm/results/curves.csv) | 单步、全程及首次达标的用时 |
+| 图1 | [plot.py](plot.py) 的 `spectral` 函数 | 将归一化后的奇异值分别代入一步和五步多项式，与精确极因子比较。输出 `spectrum.pdf`。 |
+| 表1 真实梯度 | [matrix_summary.csv](matrix/results/matrix_summary.csv) | 取 `schedule=budget`，按 `method=ns5` 和 `method=svd` 读取 `grad_mean`。 |
+| 表1 随机梯度 | [stochastic_summary.csv](matrix/results/stochastic_summary.csv)、[stochastic_seeds.csv](matrix/results/stochastic_seeds.csv) | 按 `mode=scheduled` 和 `mode=fixed` 读取 `grad_mean`。每格是 16 次运行的均值。 |
+| 图2 | [matrix_summary.csv](matrix/results/matrix_summary.csv)、[matrix_trace.csv](matrix/results/matrix_trace.csv) | (a) 取 `budget` 的 `sqrtT_mean`。(b) 取 `fixed` 和 `decay`，每 128 步求平均，不计最后一次更新后的点。输出 `deterministic.pdf`。 |
+| 表2 | [tune.csv](lm/results/tune.csv)、[selected.json](lm/results/selected.json)、[paired.csv](lm/results/paired.csv)、[timing.csv](lm/results/timing.csv) | 用验证集选峰值学习率。八组测试交叉熵和准确率取均值及样本标准差，全程用时取中位数。 |
+| 图3 | [curves.csv](lm/results/curves.csv)、[paired.csv](lm/results/paired.csv) | (a) 同一步的验证交叉熵均值及上下一个样本标准差。(b) 连接初值和输入相同的 Muon 与 AdamW 测试结果。输出 `language.pdf`。 |
+| 表3 | [lengths.csv](lm/results/lengths.csv)、[matched.csv](lm/results/matched.csv) | 取 `donor=fro` 或 `donor=adamw`。比较 `original=1` 与 `direction=muon` 的末步验证交叉熵。 |
+| 第 5.3 节 | [initial_direction.csv](lm/results/initial_direction.csv) | 对 8 组共 64 个矩阵，分别取 `e1_fro` 和 `e1_muon` 两列的中位数，换算为百分比。 |
+| 第 5.4 节 | [curves.csv](lm/results/curves.csv)、[step_times.csv](lm/results/step_times.csv) | 取验证交叉熵首次低于 2.0 的记录，累计第一步至该步的用时，再取八组中位数。 |
+
+表1 的总步数为 256、1024、4096、16384。第 5.1 节的方向界取这四种步数下的五步近似记录，包含 4 次无噪声运行和 128 次含噪运行。将 `matrix_summary.csv` 中 `budget` 下的 `ns5` 行与 `stochastic_seeds.csv` 中两种动量的行合并，取 `min_h_align` 的最小值和 `max_fro` 的最大值，分别为 0.95616 和 4.13837。
 
 ## 3. 重新运行矩阵实验
 
@@ -106,7 +109,9 @@ python plot.py --matrix-only --matrix rerun/matrix --out rerun/figures --png
 
 [矩阵实验说明](matrix/README.md)给出目标函数、初值、噪声方差和统计区间。共有 20 次确定性实验、224 次含噪实验和 8 次标量实验。平均梯度范数用每次更新前的迭代点计算，末次迭代点单独保存。
 
-[check_theory.py](checks/check_theory.py) 用有理数界定多项式的极值范围，检验动量权重、二周期与临界步长处的标量递推。另取 60 条非凸函数轨迹检验方向和误差不等式，取 60 条二次函数轨迹检验分母稳定项为正时的累积下降界。数值实验只涉及所取轨迹，一般情形的推导见报告第 4 节。
+[check_theory.py](checks/check_theory.py) 先用有理数运算复算第 4.4 节的临界点区间和端点值。函数 `averaged_gradient_check` 按算法 1 直接计算 $H_t$、$D_t$，逐项检验式 (4.1) 至式 (4.4)。含噪算例中，每一步的扰动幅度依赖当前矩阵，正负两种取值等可能。程序保留全部分支，对同一时刻的各条路径取平均。这组小算例用于检验推导的下标和常数，表1 的含噪数据由高斯扰动实验生成。
+
+其余测试包括动量权重、60 条非凸函数轨迹、60 条归一化分母含正数的二次函数轨迹，以及一维二周期和临界步长处的递推。
 
 [descent_terms.py](matrix/descent_terms.py) 重放总步数为 16384 的两条确定性轨迹，逐步比对目标函数和梯度范数，并检验二次展开恒等式。[descent_terms.csv](matrix/results/descent_terms.csv) 的 `projection` 为真梯度与更新方向的内积之和除以真梯度范数之和，`mean_q` 为 $\langle D,AD\rangle$ 的时间平均值。[descent_bounds.csv](matrix/results/descent_bounds.csv) 给出含噪实验的投影与动量误差范围。投影按 16 条轨迹的分子之和与分母之和的比值计算。动量误差先取各条轨迹的均方根，再取算术平均。
 
@@ -174,11 +179,11 @@ python plot.py --matrix rerun/matrix --lm rerun/lm --out rerun/figures --png
 - [step_times.csv](lm/results/step_times.csv) 和 [timing.csv](lm/results/timing.csv) 记录 32 次串行重放的批次损失、纳秒耗时与逐次统计。每组结束后，四种方法的执行顺序循环左移一位，使每种方法在每个位置恰好出现两次。每 50 步计算一次训练交叉熵的平均值，与原训练记录之差不得超过 $10^{-6}$。单步时间去掉最初 60 步，累计时间从第一步开始。计时不含验证、测试、文件读写和奇异值分解。
 - [spectra.csv](lm/results/spectra.csv) 记录 Muon 在第 1、60、1200 步对 8 个隐藏矩阵计算的范数和稳定秩。每个矩阵在五步变换前后分别计算稳定秩，即 Frobenius 范数平方与谱范数平方之比。
 
-表05.06 的达标步数和用时取自每隔 50 步的验证记录，以交叉熵首次低于 2.0 nat/字符为准。该阈值在实验结束后选取，未参与调参、选模或停止训练。未达标的记录保留空值。各项时间取八组中位数，只有八组均达标才报告达标步数与时间。正文中 Muon 比 AdamW 平均早 2.25 s 达标，计算时先在组内相减，再取八组平均。
+第 5.4 节按每隔 50 步的验证记录统计首次测得交叉熵低于 2.0 nat/字符的步数。这个阈值在实验结束后选取，未参与调参、选模或停止训练。Muon 的记录在第 350 或 400 步，AdamW 在第 650、700 或 750 步。取计时重放中从首步到相应步数的累计用时，八组中位数分别为 6.74 秒和 8.90 秒。若某次运行始终未达到阈值，则对应字段为空。
 
 ### 5.3 固定更新长度的方向对照
 
-四种方法分别以选定的峰值学习率重放八组配对实验。逐步记录每个隐藏矩阵扣除权重衰减后的更新量，将其 Frobenius 范数记作 $d_{k,j}$，其中 $k$ 为步数，$j$ 为矩阵编号。替换方向时，从同一初值出发，用当前轨迹的梯度和历史状态计算方向矩阵 $P$。当 $P\ne0$ 时，从收缩后的权重中减去 $d_{k,j}P/\|P\|_F$。其余参数按各自的梯度用 AdamW 更新。这样固定了更新的 Frobenius 范数，谱范数仍可随方向改变。
+四种方法分别以选定的峰值学习率重放八组配对实验。代码中的步数 $k$ 从 1 开始，报告中的下标为 $t=k-1$。将矩阵 $i$ 扣除权重衰减后的更新量的 Frobenius 范数记作 $d_{t,i}$。从同一初值出发，按原顺序读入每批数据，用当前轨迹的梯度和历史状态计算方向矩阵 $P$。当 $P\ne0$ 时，从收缩后的权重中减去 $d_{t,i}P/\|P\|_F$。对算法 2，$P=s_{m,n}D$，正的尺寸系数在归一化时约去。其余参数按各自的梯度用 AdamW 更新。这样固定了每个矩阵的更新长度，谱范数仍可随方向改变。
 
 给定非零校正动量 $H$，Fro 和 NAG 的单位方向都等于 $H/\|H\|_F$，记为 `h`。每组实验有四套长度序列，每套分别配合 `muon`、`adamw` 和 `h` 三种方向。八组共包含 32 次原配置重放与 64 次方向替换，均沿用原学习率，只在末步计算验证指标。初始权重和输入序列的摘要，以及原配置的验证结果，须与 `paired.csv` 一致。
 
@@ -189,8 +194,8 @@ python plot.py --matrix rerun/matrix --lm rerun/lm --out rerun/figures --png
 
 ## 6. 代码版本与参考资料
 
-- [报告所用程序与原始数据（301aef7）](https://github.com/Yi1-Wang/muon-optimizer-study/tree/301aef7824ff00eb361e4e21315feeabdae238ca)
+- [生成原始数据的程序及当时的记录（301aef7）](https://github.com/Yi1-Wang/muon-optimizer-study/tree/301aef7824ff00eb361e4e21315feeabdae238ca)
 - [Jordan 等的 Muon 说明](https://kellerjordan.github.io/posts/muon/)与[参考实现](https://github.com/KellerJordan/Muon/blob/f98f1cacc0263b04290753e32be8d498c1efc806/muon.py)
-- [Peng 等关于有限步 Newton–Schulz 与 Nesterov 动量的分析](https://arxiv.org/abs/2609.39595)
+- [Peng 等关于有限步 Newton–Schulz 与 Nesterov 动量的分析](https://arxiv.org/abs/2609.39595v1)
 - [Li 与 Tan 关于末次驻点的分析](https://arxiv.org/abs/2610.34158v2)
-- [Tiny Shakespeare 语料](https://github.com/karpathy/char-rnn/blob/master/data/tinyshakespeare/input.txt)
+- [Tiny Shakespeare 语料](https://github.com/karpathy/char-rnn/blob/6f9487a6fe5b420b7ca9afb0d7c078e37c1d1b4e/data/tinyshakespeare/input.txt)

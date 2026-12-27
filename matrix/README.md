@@ -11,7 +11,7 @@ python matrix_experiment.py --out rerun
 
 ## 问题与步长
 
-目标为 $F(W)=\tfrac12\langle W-W_*,A(W-W_*)\rangle_F$。矩阵 $W$ 有 16 行、32 列，$W_0=M_{-1}=0$。令 $A=Q\operatorname{diag}(10^{-2k/15})Q^\top$，其中 $Q_{jk}=\sqrt{(2-\delta_{k0})/16}\cos(\pi(j+1/2)k/16)$，$j,k=0,\ldots,15$。以 20261226 初始化 NumPy 的 PCG64 随机数生成器。将生成的标准高斯矩阵除以其 Frobenius 范数得到 $W_*$。因此 $\min F=0$，梯度为 $A(W-W_*)$，光滑常数为 1。
+目标为 $f(W)=\tfrac12\langle W-W_*,A(W-W_*)\rangle_F$。矩阵 $W$ 有 16 行、32 列，$W_0=M_{-1}=0$。令 $A=Q\operatorname{diag}(10^{-2k/15})Q^\top$，其中 $Q_{jk}=\sqrt{(2-\delta_{k0})/16}\cos(\pi(j+1/2)k/16)$，$j,k=0,\ldots,15$。以 20261226 初始化 NumPy 的 PCG64 随机数生成器。将生成的标准高斯矩阵除以其 Frobenius 范数得到 $W_*$。因此 $\min f=0$，梯度为 $A(W-W_*)$，光滑常数为 1。
 
 动量系数固定为 0.9。方向分别按五步 Newton–Schulz 多项式（`ns5`）和奇异值分解得到的极因子（`svd`）计算。后者用机器精度乘以矩阵最大边长和最大奇异值作为数值秩阈值。两种更新均不加权重衰减，不额外按长宽比缩放。
 
@@ -24,7 +24,12 @@ python matrix_experiment.py --out rerun
 - `matrix_summary.csv` 每组实验一行。`grad_mean`、`grad_min` 对 $t=0,\ldots,T-1$ 的梯度 Frobenius 范数统计，`grad_end` 和 `f_end` 取 $W_T$ 处的值。`tail_mean` 取最后 $\min(T,1024)$ 个更新前点，`sqrtT_mean` 为 $\sqrt T$ 乘以 `grad_mean`。
 - `matrix_trace.csv` 保存四组 $T=16384$ 的全部迭代点，含初值与最后一次更新所得点。列名后缀 `_f` 和 `_grad` 分别对应目标残差与梯度 Frobenius 范数。
 
-对非零输入 $H$，`min_h_align` 记录 $\langle H,D\rangle_F/\|H\|_F$ 最小值。`max_op` 和 `max_fro` 记录方向谱范数与 Frobenius 范数最大值。`max_bias` 对应 $\|H_t/(1-\beta^{t+2})-G_t\|_F$ 最大值。常步长的 `mean_bound` 使用 `ns5` 的 $(a,B)=(0.68,4.84)$ 或 `svd` 的 $(1,4)$。变步长行不计算常步长界。每次运行还检验多项式与奇异值代入的一致性、数值梯度、二次函数展开和单步光滑性不等式，绝对容差见脚本。
+对非零输入 $H$，`min_h_align` 记录 $\langle H,D\rangle_F/\|H\|_F$ 的最小值。`max_op` 和 `max_fro` 记录方向的谱范数和 Frobenius 范数的最大值。表1 的五步近似列使用算法 1，动量初值为零，归一化分母不加稳定项。
+
+报告第 4 节直接估计 $\|H_t-g_t\|_F$。在 [check_theory.py](../checks/check_theory.py) 中，`averaged_gradient_check` 按同一递推计算 $Y_t$、$Z_t$ 和 $H_t$。矩阵实验另存一组去除初始偏差后的统计量。令 $c_t=1-\beta^{t+2}$、$V_t=H_t/c_t$。当 $\varepsilon=0$ 时，$c_t>0$，所以 $V_t$ 和 $H_t$ 的归一化结果相同，但二者到真实梯度的距离通常不同。
+
+- `max_bias` 为无噪声时 $\|V_t-g_t\|_F$ 的最大值。`bias_bound` 和 `mean_bound` 是用 $V_t$ 算得的补充界，不能直接代作式 (4.4) 的右端。
+- 常步长时，`ns5` 取 $(a,B)=(0.68,4.84)$，`svd` 取 $(1,4)$。变步长实验不计算这两项界。程序还逐项检验多项式与奇异值代入的一致性、数值梯度、二次函数展开和单步光滑性不等式。
 
 不同平台的线性代数运算舍入顺序可能改变后期振荡轨迹。可用随附的原始数据作逐点比较，跨平台复算可对照平均梯度与拟合斜率。
 
@@ -41,7 +46,9 @@ python stochastic_experiment.py --out rerun
 
 `stochastic_seeds.csv` 保存 224 次运行的统计量。`grad_mean` 为 $t=0,\ldots,T-1$ 的真实梯度范数 $\|g_t\|_F$ 均值。`tail_mean` 使用末 $T/4$ 个更新前点，`tail1024_mean` 使用末 $\min(T,1024)$ 个更新前点。`grad_end` 与 `f_end` 取 $W_T$ 处的值。
 
-令 $V_t=H_t/(1-\beta^{t+2})=\sum_jw_{tj}G_{t-j}$，$Z_t=\sum_jw_{tj}\xi_{t-j}$。`noise_rms`、`filtered_noise_rms` 和 `drift_rms` 分别记录原噪声 $\xi_t$、动量加权噪声 $Z_t$ 与历史梯度偏差 $V_t-Z_t-g_t$ 的均方根，按 $\sqrt{T^{-1}\sum_{t=0}^{T-1}\|X_t\|_F^2}$ 计算。
+报告中的 $Z_t=\beta Z_{t-1}+(1-\beta)\xi_t$ 对应 [stochastic_experiment.py](stochastic_experiment.py) 的 `M_noise`。脚本变量 `Z` 对应校正并除以 $c_t$ 后的噪声 $\widetilde Z_t=((1-\beta)\xi_t+\beta Z_t)/c_t$。这两个量只用于统计，均不参与权重更新。
+
+`noise_rms`、`filtered_noise_rms` 和 `drift_rms` 分别对原噪声 $\xi_t$、加权噪声 $\widetilde Z_t$ 与历史梯度偏差 $V_t-\widetilde Z_t-g_t$ 计算均方根 $\sqrt{T^{-1}\sum_{t=0}^{T-1}\|X_t\|_F^2}$。
 
 `stochastic_summary.csv` 按总步数与动量系数分组，给出每组 16 条轨迹的均值与样本标准差（后缀 `_sd`，分母为 15）。另将跨时间和轨迹合并计算的加权噪声均方根 `noise_filtered_pooled_rms` 与理论值 `noise_predicted_rms` 对照。脚本检验噪声是否配对、方向界是否成立，并复算各项统计量。双对数斜率仅描述这七个预算的观测趋势，不能据此确定复杂度下界。
 

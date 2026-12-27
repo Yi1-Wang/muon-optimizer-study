@@ -33,7 +33,15 @@ def scalar_check():
         assert LO < Q(low) < minimum < maximum < Q(high) < HI
         print(f"p' root in ({l!s}, {u!s}), p in ({float(minimum):.10f}, {float(maximum):.10f})")
     # p' is a quadratic in x**2. The two intervals exhaust its positive roots.
-    assert LO < p(LO) < HI and LO < p(HI) < HI
+    # Reproduce the rounded intervals and endpoint tests used in Section 4.4.
+    l, u = Q("0.55452"), Q("0.55453")
+    assert dp(l) > 0 > dp(u)
+    assert A * u + B * l**3 + C * u**5 < Q("1.203")
+    l, u = Q("1.05013"), Q("1.05014")
+    assert dp(l) < 0 < dp(u)
+    assert A * l + B * u**3 + C * l**5 > Q("0.681")
+    assert Q("1.13") < p(LO) < Q("1.14")
+    assert Q("0.97") < p(HI) < Q("0.98")
     assert A + B * LO**2 > 1 and B + C * HI**2 < 0
     x = 1.0
     for _ in range(5):
@@ -208,8 +216,92 @@ def path_check(seed, shape, beta, eps):
     assert math.isfinite(weighted)
 
 
+def averaged_gradient_check(T, beta, sigma, optimum):
+    """Test the descent and momentum estimates of Eqs. (4.1)-(4.4).
+
+    With noise, keep every equally likely history. The next perturbation has
+    two opposite signs with the same probability. Its size depends on W_t.
+    This gives a finite conditional-mean-zero example without Monte Carlo error.
+    """
+    rows, cols = optimum.shape
+    A = np.diag(np.linspace(0.1, 1.0, rows))  # L = 1, f_inf = 0
+    a, bound = float(LO), float(HI) * math.sqrt(min(rows, cols))
+    eta = 0.25 * T ** (-0.75 if sigma else -0.5)
+    W = np.zeros((1, rows, cols))
+    M, Y, Z = (np.zeros_like(W) for _ in range(3))
+    direction = np.arange(1.0, 1 + rows * cols).reshape(rows, cols)
+    direction /= np.linalg.norm(direction)
+    g0 = np.linalg.norm(A @ optimum)
+    f0 = np.sum(optimum * (A @ optimum)) / 2
+    total_grad = total_error = 0.0
+    tol = 1e-11
+
+    def norm(x):
+        return np.linalg.norm(x, axis=(-2, -1))
+
+    def dot(x, y):
+        return np.sum(x * y, axis=(-2, -1))
+
+    for t in range(T):
+        xi = np.zeros_like(W)
+        if sigma:
+            scale = sigma * (0.5 + 0.5 * np.tanh(W[:, 0, 0]))
+            xi = scale[:, None, None] * direction
+            xi = np.stack((xi, -xi), axis=1).reshape(-1, rows, cols)
+            W, M, Y, Z = (np.repeat(x, 2, axis=0) for x in (W, M, Y, Z))
+        g = A @ (W - optimum)
+        G = g + xi
+        M = beta * M + (1 - beta) * G
+        H = (1 - beta) * G + beta * M
+        D = np.stack([ns(h, 0.0) for h in H])
+        error = norm(H - g)
+        # The bounds in the report use H directly, without bias correction.
+        assert np.all(dot(H, D) >= a * norm(H) - tol)
+        assert np.all(norm(D) <= bound + tol)
+        assert np.all(dot(g, D) >= a * norm(g) - (a + bound) * error - tol)
+
+        # Z is still Z_{t-1}. For each history the two signs cancel.
+        if sigma:
+            paired = dot(Z, xi).reshape(-1, 2)
+            assert np.max(np.abs(paired.mean(axis=1))) < tol
+        Y = beta * Y + (1 - beta) * g
+        Z = beta * Z + (1 - beta) * xi
+        np.testing.assert_allclose(M, Y + Z, atol=tol, rtol=0)
+        np.testing.assert_allclose(
+            H - g, beta * (Y - g) + beta * Z + (1 - beta) * xi, atol=tol, rtol=0
+        )
+        drift = beta ** (t + 1) * g0 + beta * bound * eta * sum(beta**j for j in range(t))
+        assert norm(Y - g).max() <= drift + tol
+        variance = sigma**2 * (1 - beta) ** 2 * sum(beta ** (2 * j) for j in range(t + 1))
+        assert np.mean(norm(Z) ** 2) <= variance + tol
+        old_loss = dot(W - optimum, g) / 2
+        W -= eta * D
+        new_loss = dot(W - optimum, A @ (W - optimum)) / 2
+        assert np.all(new_loss <= old_loss - eta * dot(g, D) + (eta * bound)**2 / 2 + tol)
+        total_grad += norm(g).mean()
+        total_error += error.mean()
+
+    avg, mean_error = total_grad / T, total_error / T
+    assert a * avg <= f0 / (eta * T) + eta * bound**2 / 2 + (a + bound) * mean_error + tol
+    rhs = (g0 / T + bound * eta) / (1 - beta) + 2 * sigma * math.sqrt(1 - beta)
+    assert mean_error <= rhs + tol
+    return len(W)
+
+
+def check_report_bounds():
+    target = np.array([[0.3, -0.2, 0.05], [0.25, 0.1, -0.2]])
+    paths = 0
+    for optimum in (target, target.T, np.zeros_like(target)):
+        for T in (1, 4, 8):
+            for beta in sorted({0.0, 0.9, 1 - T ** (-0.5)}):
+                for sigma in (0.0, 0.1):
+                    paths += averaged_gradient_check(T, beta, sigma, optimum)
+    print(f"Average-gradient and momentum-error bounds passed on {paths} terminal paths.")
+
+
 if __name__ == "__main__":
     scalar_check()
+    check_report_bounds()
     weights_check()
     spectral_examples()
     for beta in [0.0, 0.3, 0.9, 0.95, 0.99]:
