@@ -12,14 +12,17 @@ def main():
         "--out",
         type=Path,
         default=LM_RUNS,
-        help="优先读取此目录的配对记录，并写入首步分析结果，默认 results/rerun/lm",
+        help="读取配对记录并写入首步分析结果。没有本地训练记录时使用仓库原始数据",
     )
     args = parser.parse_args()
 
     single_thread_blas()
     from muon_study.lm.initial_direction import run
 
-    run(args.out)
+    try:
+        run(args.out)
+    except FileNotFoundError as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

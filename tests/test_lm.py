@@ -1,8 +1,11 @@
 """Cross-check optimizer formulas using float64, synthetic gradients and SVD."""
 
 import copy
+import json
 import math
+import tempfile
 import unittest
+from pathlib import Path
 
 if __package__:
     from ._torch_case import TorchCase, torch
@@ -11,6 +14,7 @@ else:
 
 if torch is not None:
     from muon_study.lm import experiment as exp
+    from muon_study.lm import initial_direction
 
 
 def independent_direction(h, key):
@@ -34,6 +38,58 @@ def calc_adam(mu, m2, g, k):
 
 
 class LanguageModelTests(TorchCase):
+    def test_missing_pair_data(self):
+        for name in ("selected.json", "timing.csv", "lengths.csv", "matched.csv"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory)
+                (out / name).touch()
+                with self.assertRaisesRegex(FileNotFoundError, "paired.csv"):
+                    initial_direction.run(out)
+                self.assertFalse((out / "initial_direction.csv").exists())
+
+    def test_resume_rejects_mismatched_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "run.json"
+            point = {"step": exp.UPDATES, "val_ce": 1.8, "val_acc": 0.46, "recent_train_ce": 1.6}
+            meta = {
+                "phase": "tune",
+                "method": "muon",
+                "peak": 0.03,
+                "seed": 811,
+                "steps": exp.UPDATES,
+                "torch": str(torch.__version__),
+                "threads": 2,
+                "val_ce": 1.8,
+                "val_acc": 0.46,
+                "test_ce": None,
+                "test_acc": None,
+            }
+
+            def validate(changes, curve):
+                record = {"meta": {**meta, **changes}, "curve": curve}
+                path.write_text(json.dumps(record), encoding="utf-8")
+                exp.check_cached_run(path, "tune", "muon", 0.03, 811, 2)
+
+            validate({}, [point])
+            for changes in ({"threads": 1}, {"torch": "other"}, {"test_ce": 1.9}, {"val_ce": 0.0}):
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    validate(changes, [point])
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                validate({}, [])
+            with self.assertRaisesRegex(ValueError, "invalid training loss"):
+                validate({}, [dict(point, recent_train_ce=float("nan"))])
+
+    def test_paired_requires_selected_rates(self):
+        from argparse import Namespace
+
+        with tempfile.TemporaryDirectory() as directory:
+            args = Namespace(out=Path(directory))
+            rates = {name: grid[0] for name, grid in exp.GRID.items()}
+            for invalid in (None, {}, dict(rates, muon=-1), dict(rates, muon=float("nan"))):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "selected"):
+                    exp.run("paired", args, invalid)
+            self.assertFalse((args.out / "runs").exists())
+
     def test_learning_rate_and_splits(self):
         self.assertEqual((exp.UPDATES, exp.EVERY, exp.UPDATES % exp.EVERY), (1200, 50, 0))
         self.assertTrue(set(exp.PAIRED).isdisjoint(exp.TUNING))

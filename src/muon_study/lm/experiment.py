@@ -79,7 +79,10 @@ __all__ = [
     "single",
 ]
 
-URL = "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt"
+URL = (
+    "https://raw.githubusercontent.com/karpathy/char-rnn/"
+    "6f9487a6fe5b420b7ca9afb0d7c078e37c1d1b4e/data/tinyshakespeare/input.txt"
+)
 DIGEST = "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed"
 
 
@@ -208,8 +211,58 @@ def export_csv(path, rows):
         w.writerows(rows)
 
 
+def check_cached_run(path, phase, method, peak, seed, threads):
+    """Reject stale or incomplete records before resuming a batch of runs."""
+    record = json.loads(path.read_text(encoding="utf-8"))
+    steps = 40 if phase == "smoke" else UPDATES
+    expected = {
+        "phase": phase,
+        "method": method,
+        "peak": peak,
+        "seed": seed,
+        "steps": steps,
+        "threads": threads,
+        "torch": str(torch.__version__),
+    }
+    meta = record["meta"]
+    for key, value in expected.items():
+        if meta.get(key) != value:
+            raise ValueError(f"{path}: incompatible {key}. Choose a new --out directory.")
+    points = record["curve"]
+    expected_steps = list(range(0, steps + 1, EVERY)) if phase == "paired" else [steps]
+    if [p["step"] for p in points] != expected_steps:
+        raise ValueError(f"{path}: incomplete validation history.")
+    for p in points:
+        if not (math.isfinite(p["val_ce"]) and p["val_ce"] >= 0 and 0 <= p["val_acc"] <= 1):
+            raise ValueError(f"{path}: invalid validation values at step {p['step']}.")
+        recent = p["recent_train_ce"]
+        if p["step"] == 0:
+            if recent is not None:
+                raise ValueError(f"{path}: unexpected training loss at step zero.")
+        elif recent is None or not math.isfinite(recent) or recent < 0:
+            raise ValueError(f"{path}: invalid training loss at step {p['step']}.")
+    for key in ("val_ce", "val_acc"):
+        if meta[key] != points[-1][key]:
+            raise ValueError(f"{path}: inconsistent {key}.")
+    for key in ("test_ce", "test_acc"):
+        if (meta[key] is not None) != (phase == "paired"):
+            raise ValueError(f"{path}: unexpected or missing {key}.")
+    if phase == "paired" and not (
+        math.isfinite(meta["test_ce"]) and meta["test_ce"] >= 0 and 0 <= meta["test_acc"] <= 1
+    ):
+        raise ValueError(f"{path}: invalid test values.")
+
+
 def run(phase, args, selected=None):
     root = args.out
+    if phase == "paired" and (
+        not isinstance(selected, dict)
+        or selected.keys() != GRID.keys()
+        or not all(
+            type(x) in (float, int) and math.isfinite(x) and x > 0 for x in selected.values()
+        )
+    ):
+        raise ValueError("selected.json must contain a positive learning rate for each method.")
     (root / "runs").mkdir(parents=True, exist_ok=True)
     seeds = {"tune": TUNING, "paired": PAIRED, "smoke": [1]}[phase]
     jobs, files = [], []
@@ -217,11 +270,16 @@ def run(phase, args, selected=None):
         methods = list(GRID)
         methods = methods[i % len(methods) :] + methods[: i % len(methods)]
         for key in methods:
-            rates = GRID[key] if phase == "tune" else [selected[key] if selected else GRID[key][2]]
+            rates = (
+                GRID[key]
+                if phase == "tune"
+                else [selected[key] if phase == "paired" else GRID[key][2]]
+            )
             for rate in rates:
                 path = root / "runs" / f"{phase}_{key}_{rate:g}_{seed}.json"
                 files.append(path)
                 if args.resume and path.is_file():
+                    check_cached_run(path, phase, key, rate, seed, args.threads)
                     continue
                 jobs.append((phase, key, rate, seed, root, args.threads))
     if jobs:
@@ -234,7 +292,8 @@ def run(phase, args, selected=None):
     rows = [json.loads(path.read_text(encoding="utf-8")) for path in files]
     for seed in seeds:
         subset = [r["meta"] for r in rows if r["meta"]["seed"] == seed]
-        assert len({(r["init_hash"], r["batches_hash"]) for r in subset}) == 1
+        if len({(r["init_hash"], r["batches_hash"]) for r in subset}) != 1:
+            raise ValueError(f"Inconsistent initial weights or batches for run {seed}.")
     export_csv(root / f"{phase}.csv", [r["meta"] for r in rows])
     if phase == "paired":
         export_csv(

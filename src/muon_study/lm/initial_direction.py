@@ -41,9 +41,28 @@ def measure(g, peaks):
 
 
 def run(out):
-    source = out if (out / "paired.csv").is_file() else LM_RESULTS
+    source = out
+    if not (out / "paired.csv").is_file():
+        other_records = (
+            "runs",
+            "smoke.csv",
+            "tune.csv",
+            "selected.json",
+            "curves.csv",
+            "timing.csv",
+            "step_times.csv",
+            "spectra.csv",
+            "lengths.csv",
+            "matched.csv",
+        )
+        if any((out / name).exists() for name in other_records):
+            raise FileNotFoundError(f"缺少 {out / 'paired.csv'}，请先完成配对训练。")
+        source = LM_RESULTS
+    print(f"读取配对记录 {source / 'paired.csv'}")
     with (source / "paired.csv").open(encoding="utf-8", newline="") as f:
         paired = list(csv.DictReader(f))
+    if len(paired) != len(e.PAIRED) * 4:
+        raise ValueError("Unexpected number of paired runs.")
     train, _, _, vocab = e.load_data()
     rows = []
     for seed in e.PAIRED:
@@ -51,6 +70,8 @@ def run(out):
         peaks = {r["method"]: float(r["peak"]) for r in refs}
         if len(refs) != 4 or set(peaks) != {"muon", "adamw", "fro", "nag"}:
             raise ValueError(f"Incomplete paired records for seed {seed}")
+        if len({r["threads"] for r in refs}) != 1:
+            raise ValueError(f"Inconsistent thread counts for seed {seed}")
         e.setup(int(refs[0]["threads"]))
         torch.manual_seed(seed)
         model = e.Model(vocab)
