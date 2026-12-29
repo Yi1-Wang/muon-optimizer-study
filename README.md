@@ -102,9 +102,9 @@ python scripts/plot.py --png
 | 图2 | [matrix_summary.csv](results/matrix/matrix_summary.csv)、[matrix_trace.csv](results/matrix/matrix_trace.csv) | (a) 取 `budget` 的 `sqrtT_mean`。(b) 取 `fixed` 和 `decay`，每 128 步求平均，不计最后一次更新后的点。输出 `deterministic.pdf`。 |
 | 表2 | [tune.csv](results/lm/tune.csv)、[selected.json](results/lm/selected.json)、[paired.csv](results/lm/paired.csv)、[timing.csv](results/lm/timing.csv) | 用验证集选峰值学习率。八组测试交叉熵和准确率取均值及样本标准差，全程用时取中位数。 |
 | 图3 | [curves.csv](results/lm/curves.csv)、[paired.csv](results/lm/paired.csv) | (a) 同一步的验证交叉熵均值及上下一个样本标准差。(b) 连接初值和输入相同的 Muon 与 AdamW 测试结果。输出 `language.pdf`。 |
-| 表3 | [lengths.csv](results/lm/lengths.csv)、[matched.csv](results/lm/matched.csv) | 取 `donor=fro` 或 `donor=adamw`。比较 `original=1` 与 `direction=muon` 的末步验证交叉熵。 |
-| 第 5.3 节 | [initial_direction.csv](results/lm/initial_direction.csv) | 对 8 组共 64 个矩阵，分别取 `e1_fro` 和 `e1_muon` 两列的中位数，换算为百分比。 |
-| 第 5.4 节 | [curves.csv](results/lm/curves.csv)、[step_times.csv](results/lm/step_times.csv) | 取验证交叉熵首次低于 2.0 的记录，累计第一步至该步的用时，再取八组中位数。 |
+| 表3 | [lengths.csv](results/lm/lengths.csv)、[matched.csv](results/lm/matched.csv) | 取 `donor=fro` 或 `donor=adamw`，比较 `original=1` 与 `direction=muon` 的末步验证交叉熵。后者的 16 条记录还给出更新长度的最大相对误差。 |
+| 第 5.3 节 | [initial_direction.csv](results/lm/initial_direction.csv) | 对 8 组共 64 个矩阵，分别取 `e1_fro` 和 `e1_muon` 的中位数，换算为百分比。计入各自的首步学习率后，`muon_to_fro_op` 均小于 1，`muon_to_fro_fro` 均大于 1。 |
+| 第 5.4 节 | [curves.csv](results/lm/curves.csv)、[step_times.csv](results/lm/step_times.csv) | 分别取验证交叉熵首次低于 2.0、3.0 的记录，累计第一步至相应步数的用时，逐组比较，并取八组中位数。两个阈值只用于事后分析。 |
 
 表1 的总步数为 256、1024、4096、16384。第 5.1 节的方向界取这四种步数下的五步近似记录，包含 4 次无噪声运行和 128 次含噪运行。将 `matrix_summary.csv` 中 `budget` 下的 `ns5` 行与 `stochastic_seeds.csv` 中两种动量的行合并，取 `min_h_align` 的最小值和 `max_fro` 的最大值，分别为 0.95616 和 4.13837。
 
@@ -121,13 +121,13 @@ python scripts/run_stabilized.py
 python scripts/plot.py --matrix-only --matrix results/rerun/matrix --out results/rerun/figures --png
 ```
 
-[run_matrix.py](scripts/run_matrix.py) 和 [run_stochastic.py](scripts/run_stochastic.py) 分别完成 20 次确定性实验和 224 次含噪实验。运行 [analyze_descent.py](scripts/analyze_descent.py) 时需要这两组数据。[run_stabilized.py](scripts/run_stabilized.py) 另做 8 次一维实验。平均梯度范数只取每步更新前的迭代点，末次更新所得点单独保存。
+[run_matrix.py](scripts/run_matrix.py) 和 [run_stochastic.py](scripts/run_stochastic.py) 分别完成 20 次确定性实验和 224 次含噪实验。[analyze_descent.py](scripts/analyze_descent.py) 读取这两组数据并显示读取路径。若输出目录里只有一部分输入文件，程序会列出缺失项并停止。[run_stabilized.py](scripts/run_stabilized.py) 另做 8 次一维实验。平均梯度范数只取每步更新前的迭代点，末次更新所得点单独保存。
 
 ## 5. 重做字符预测实验
 
 ### 5.1 准备语料并试运行
 
-首次运行字符预测测试或训练时，程序会下载 [Tiny Shakespeare 原始文本](https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt)，比对 SHA-256 后保存为 `data/tiny_shakespeare/input.txt`。离线运行时，预先将原文件放在该路径，保留 LF 换行符。原文件共 1,115,394 字节，SHA-256 摘要如下。
+首次运行字符预测测试或训练时，程序会下载 [Tiny Shakespeare 原始文本](https://raw.githubusercontent.com/karpathy/char-rnn/6f9487a6fe5b420b7ca9afb0d7c078e37c1d1b4e/data/tinyshakespeare/input.txt)，比对 SHA-256 后保存为 `data/tiny_shakespeare/input.txt`。离线运行时，预先将原文件放在该路径，保留 LF 换行符。原文件共 1,115,394 字节，SHA-256 摘要如下。
 
 ```text
 86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed
@@ -154,12 +154,12 @@ python scripts/match_updates.py --workers 4 --threads 2
 
 1. [train_lm.py](scripts/train_lm.py) 的 `all` 先完成 56 次候选学习率实验，将选定值写入 `selected.json`，再做 8 组共 32 次配对训练，生成 `paired.csv` 和 `curves.csv`。
 2. [profile_lm.py](scripts/profile_lm.py) 在相同环境中串行重放 32 次训练，记录每步用时和 Muon 在指定步数的稳定秩。计时期间请避免同时运行其他计算任务。
-3. [analyze_directions.py](scripts/analyze_directions.py) 读取 `paired.csv`，重现每组的第一批输入，计算八个隐藏矩阵在同一输入方向上的响应。
+3. [analyze_directions.py](scripts/analyze_directions.py) 读取 `paired.csv`，重现每组的第一批输入，分别求八个隐藏矩阵的首步校正动量的第一右奇异向量，比较四种方法在相应方向上的更新能量占比。
 4. [match_updates.py](scripts/match_updates.py) 读取 `selected.json` 和 `paired.csv`，按原方法记录逐步更新长度，再替换更新方向，完成 96 次对照实验。
 
-训练阶段也可拆开执行。`python scripts/train_lm.py tune` 只选择学习率，`python scripts/train_lm.py paired` 读取同一目录下的 `selected.json` 完成正式训练。若只想重跑表2的测试指标，可将 [selected.json](results/lm/selected.json) 复制到 `results/rerun/lm/` 后执行 `paired`。完整复算还需要调参、计时和方向对照的记录。
+训练阶段也可拆开执行。`python scripts/train_lm.py tune` 只选择学习率，`python scripts/train_lm.py paired` 读取同一目录下的 `selected.json` 完成正式训练。文件须为四种方法各提供一个正的峰值学习率。若只想重跑表2的测试指标，可将 [selected.json](results/lm/selected.json) 复制到 `results/rerun/lm/` 后执行 `paired`。完整复算还需要调参、计时和方向对照的记录。
 
-`--workers` 控制并行进程数，内存不足时可设为 `1`。`--threads` 控制每个进程的计算线程数，训练、计时和方向对照保持一致。训练中断后，若环境和参数均未变，可在 `train_lm.py all` 命令末尾加 `--resume`，沿用 `runs/` 下已完成的记录。更改参数或运行环境后请改用新目录。
+`--workers` 控制并行进程数，内存不足时可设为 `1`。`--threads` 控制每个进程的计算线程数，训练、计时和方向对照保持一致。训练中断后，若环境和参数均未变，可在 `train_lm.py all` 命令末尾加 `--resume`，沿用 `runs/` 下已完成的记录。程序会比对训练方法、学习率、实验编号、步数、线程数和 PyTorch 版本，遇到不匹配的记录会停止。更改模型、数据或训练参数后请改用新目录。
 
 ### 5.3 复算新结果
 
@@ -181,7 +181,7 @@ python scripts/plot.py --matrix results/rerun/matrix --lm results/rerun/lm --out
 python -m unittest discover -s tests -v
 ```
 
-[路径测试](tests/test_scripts.py)从仓库外运行复算脚本，并测试 `--out` 对相对路径的处理。只安装 NumPy 时可以运行[理论测试](tests/test_theory.py)和路径测试。没有 PyTorch 时，[字符预测测试](tests/test_lm.py)和[逐步匹配测试](tests/test_matched.py)会显示 `skipped`。
+[路径测试](tests/test_scripts.py)从仓库外运行复算脚本，并测试 `--out` 对相对路径的处理。[统计量测试](tests/test_analysis.py)覆盖计时记录的配对关系、曲线数据和首步更新。安装 NumPy 后还可以运行[理论测试](tests/test_theory.py)、[矩阵测试](tests/test_matrix.py)和完整路径测试。没有 PyTorch 时，[字符预测测试](tests/test_lm.py)和[逐步匹配测试](tests/test_matched.py)会显示 `skipped`。
 
 ## 7. 代码版本与参考资料
 

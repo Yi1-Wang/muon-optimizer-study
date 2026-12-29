@@ -5,12 +5,11 @@ from itertools import product
 from math import isfinite, sqrt
 from statistics import mean, median, stdev
 
-from .metrics import check, close, format_sample, group, numbers, rows
+from .metrics import SHAPES, check, close, format_sample, group, numbers, paired_streams, rows
 
 METHODS = ("muon", "adamw", "fro", "nag")
 DIRECTIONS = ("muon", "adamw", "h")
 NATIVE = dict(zip(METHODS, ("muon", "adamw", "h", "h"), strict=True))
-SHAPES = {"qkv": (288, 96), "proj": (96, 96), "up": (384, 96), "down": (96, 384)}
 LAYERS = {f"b{i}_{role}": dims for i in (1, 2) for role, dims in SHAPES.items()}
 
 
@@ -83,6 +82,12 @@ def first_step(path, ids, lengths):
         check(all(0 <= float(r["e1_" + tag]) <= 1 for tag in METHODS), "share out of range")
         close(r["e1_fro"], r["e1_nag"], "collinear directions", 1e-7)
         close(r["e1_fro"], 1 / float(x["h_rank"]), "leading share", 2e-6)
+        # Follow the leading singular vector of H, even if it is no longer
+        # the leading direction after the nonmonotone quintic transform.
+        s = float(x["h_op"]) / (float(x["h_fro"]) + 1e-7)
+        for _ in range(5):
+            s = 3.4445 * s - 4.775 * s**3 + 2.0315 * s**5
+        close(r["e1_muon"], (s / float(x["ns_fro"])) ** 2, "Muon leading share", 2e-6)
         layer = f"b{key[1]}_{key[2]}"
         check((int(x["rows"]), int(x["cols"])) == SHAPES[key[2]], "layer shape")
         ratio = float(lengths[key[0], "muon", "1"][layer]) / float(
@@ -93,6 +98,8 @@ def first_step(path, ids, lengths):
         close(r["muon_to_fro_op"], ratio * relative, "first-step spectral ratio", 3e-6)
     for field in list(data[0])[3:]:
         print(f"First step, median {field}: {median(numbers(data, field)):.9f}")
+    reduced = sum(float(r["e1_muon"]) < float(r["e1_fro"]) for r in data)
+    print(f"First step, lower leading share for Muon than Fro: {reduced}/{len(obs)}")
     hits = sum(float(r["muon_to_fro_op"]) < 1 < float(r["muon_to_fro_fro"]) for r in data)
     print(f"Larger Frobenius norm but smaller spectral norm: {hits}/{len(obs)}")
 
@@ -138,6 +145,11 @@ def controls(path, ids, paired):
         f"{len(lengths) * len(LAYERS)} recorded lengths, "
         f"max relative error {max(numbers(data, 'max_rel_norm_error')):.8g}"
     )
+    transfers = [tab[s, donor, "muon"] for s in ids for donor in ("fro", "adamw")]
+    print(
+        f"Table 3, {len(transfers)} transfers to Muon: "
+        f"max relative error {max(numbers(transfers, 'max_rel_norm_error')):.8g}"
+    )
     for d in DIRECTIONS:
         diff = [float(tab[s, "nag", d]["val_ce"]) - float(tab[s, "fro", d]["val_ce"]) for s in ids]
         print(
@@ -160,6 +172,7 @@ def timing(path, ids):
     trace = group(rows(path / "step_times.csv"), "seed", "method")
     curve = index(rows(path / "curves.csv"), "seed", "method", "step")
     gap = defaultdict(list)
+    targets = {3.0: [], 2.0: []}
     contrasts = []
 
     def val(seed, method, k):
@@ -174,19 +187,34 @@ def timing(path, ids):
             check(numbers(trace[s, method], "k") == list(range(1, 1201)), "timing order")
         for k in visits:
             gap[k].append(val(s, "adamw", k) - val(s, "muon", k))
-        hits = [next((k for k in visits if val(s, m, k) < 2), None) for m in ("muon", "adamw")]
-        if None in hits:
+        for level, reached in targets.items():
+            km, ka = (
+                next((k for k in visits if val(s, m, k) < level), None) for m in ("muon", "adamw")
+            )
+            if km is not None and ka is not None:
+                reached.append((s, km, ka, elapsed(s, "muon", km), elapsed(s, "adamw", ka)))
+    for level, reached in targets.items():
+        print(f"Validation CE < {level:.1f}, both methods: {len(reached)}/{len(ids)}")
+        if not reached:
             continue
-        km, ka = hits
+        _, km, ka, tm, ta = zip(*reached, strict=True)
+        for name, points, times, other in (("Muon", km, tm, ta), ("AdamW", ka, ta, tm)):
+            steps = sorted(set(points))
+            seconds = median(times) / 1e9
+            wins = sum(x < y for x, y in zip(times, other, strict=True))
+            print(
+                f"    {name}: steps {steps}, median {seconds:.6f} s, faster in {wins}/{len(reached)}"
+            )
+    for s, km, ka, muon_ns, adam_ns in targets[2.0]:
         prefix = elapsed(s, "muon", km) - elapsed(s, "adamw", km)
         update = elapsed(s, "muon", km, "optimizer_ns") - elapsed(s, "adamw", km, "optimizer_ns")
         extra = elapsed(s, "adamw", ka) - elapsed(s, "adamw", km)
-        net = elapsed(s, "adamw", ka) - elapsed(s, "muon", km)
+        net = adam_ns - muon_ns
         check(net == extra - prefix, "elapsed time decomposition")
         contrasts.append((ka - km, prefix / 1e9, update / 1e9, extra / 1e9, net / 1e9))
     peak = max(gap, key=lambda k: mean(gap[k]))
     print(f"Largest mean validation gap at step {peak}: {mean(gap[peak]):.7f}")
-    print(f"Both passed the threshold: {len(contrasts)}/{len(ids)}")
+    print(f"Time difference at validation CE < 2.0: {len(contrasts)}/{len(ids)} pairs")
     labels = ("extra steps", "common prefix (s)", "optimizer part (s)", "extra (s)", "net (s)")
     for label, values in zip(labels, zip(*contrasts, strict=True), strict=False):
         print(f"{label}: mean {mean(values):.7f}, range [{min(values):.7f}, {max(values):.7f}]")
@@ -197,8 +225,6 @@ def verify(matrix_dir, lm_dir):
     pairs = index(rows(lm_dir / "paired.csv"), "seed", "method")
     ids = sorted({s for s, method in pairs})
     check(len(ids) == 8 and set(pairs) == set(product(ids, METHODS)), "baseline coverage")
-    for s in ids:
-        for key in ("init_hash", "batches_hash"):
-            check(len({pairs[s, m][key] for m in METHODS}) == 1, key)
+    paired_streams(pairs.values())
     controls(lm_dir, ids, pairs)
     timing(lm_dir, ids)

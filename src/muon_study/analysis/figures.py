@@ -167,7 +167,7 @@ def spectral(out, *, png=False):
         if i == 1:
             ax.plot(x, y, color=RED, ls="--", lw=1.4, label=r"一步 $p(s)$")
         if i == 5:
-            ax.plot(x, y, color=BLUE, lw=1.55, label=r"五步 $h(s)$")
+            ax.plot(x, y, color=BLUE, lw=1.55, label=r"五步 $h_5(s)$")
     ax.set(xscale="log", xlim=(1e-5, 1), ylim=(0, 1.30))
     ax.set_yticks([0, 0.25, 0.50, 0.75, 1, 1.25], ["0", "0.25", "0.50", "0.75", "1.00", "1.25"])
     ax.xaxis.set_minor_locator(NullLocator())

@@ -7,10 +7,11 @@ import csv
 import json
 import statistics as stats
 from collections import defaultdict
-from itertools import pairwise
+from itertools import pairwise, product
 from math import exp, isclose, log, sqrt
 
 NAMES = ["muon", "adamw", "fro", "nag"]
+SHAPES = {"qkv": (288, 96), "proj": (96, 96), "up": (384, 96), "down": (96, 384)}
 
 
 def rows(path):
@@ -42,6 +43,22 @@ def format_sample(x):
     return f"{stats.mean(x):.7f} +/- {stats.stdev(x):.7f}"
 
 
+def table_one(columns, table, noisy_raw):
+    """Restrict both the reported means and the direction bounds to Table 1."""
+    budgets = (256, 1024, 4096, 16384)
+    print("Table 1: T | NS5 | SVD | stochastic scheduled | stochastic fixed")
+    for t in budgets:
+        print(f"{t:5d}", *(f"{column[t]:.5f}" for column in columns))
+    runs = [r for r in table if r["method"] == "ns5" and r["schedule"] == "budget"]
+    subset = [r for r in runs + noisy_raw if int(r["T"]) in budgets]
+    check(len(subset) == 4 * (1 + 2 * 16), "Table 1 NS5 runs")
+    print(
+        f"Table 1, {len(subset)} NS5 runs: "
+        f"min_h_align={min(numbers(subset, 'min_h_align')):.5f}, "
+        f"max_fro={max(numbers(subset, 'max_fro')):.5f}"
+    )
+
+
 def matrix(base):
     table = rows(base / "matrix_summary.csv")
     noisy = rows(base / "stochastic_summary.csv")
@@ -51,6 +68,12 @@ def matrix(base):
         (len(table), len(noisy), len(noisy_raw), len(trace)) == (20, 14, 224, 16385),
         "matrix data sizes",
     )
+    budgets = [2**k for k in range(8, 17)]
+    noisy_budgets = [2**k for k in range(8, 15)]
+    extra = {(r["method"], r["schedule"], int(r["T"])) for r in table if r["schedule"] != "budget"}
+    check(extra == {("ns5", "fixed", 16384), ("ns5", "decay", 16384)}, "step schedules")
+    check(numbers(trace, "t") == list(range(16385)), "matrix trace order")
+    columns = []
     for name, key, obj in [
         ("ns5", "method", table),
         ("svd", "method", table),
@@ -58,14 +81,19 @@ def matrix(base):
         ("fixed", "mode", noisy),
     ]:
         sub = [r for r in obj if r[key] == name and r.get("schedule", "budget") == "budget"]
-        ts = numbers(sub, "T")
+        ts = [int(r["T"]) for r in sub]
+        check(ts == (budgets if key == "method" else noisy_budgets), f"{name} budgets")
         means = numbers(sub, "grad_mean")
+        columns.append(dict(zip(ts, means, strict=True)))
         slope, _bias = stats.linear_regression(list(map(log, ts)), list(map(log, means)))
         print(
             f"{name:10s}  T {int(min(ts)):>5}..{int(max(ts)):>5}  slope {slope:.8f}   last mean {means[-1]:.9f}"
         )
         if key == "method":
             for r in sub:
+                close(r["eta_first"], 0.25 / sqrt(int(r["T"])), "budget step size")
+                close(r["eta_last"], r["eta_first"], "constant step size")
+                close(r["sqrtT_mean"], sqrt(int(r["T"])) * float(r["grad_mean"]), "scaled mean")
                 check(float(r["grad_mean"]) <= float(r["mean_bound"]), "mean bound")
                 check(float(r["max_abs_identity_error"]) < 2e-12, "quadratic identity")
                 check(
@@ -84,12 +112,21 @@ def matrix(base):
         close(gs[-1], r["grad_end"], "last point")
         close(trace[-1][column + "_f"], r["f_end"], "final objective")
         print(f"{column:12s}  last 1024 {stats.mean(gs[-1025:-1]):.9f}")
+    for run in group(noisy_raw, "mode", "seed").values():
+        check(numbers(run, "T") == noisy_budgets, "stochastic run budgets")
     for r in noisy:
         part = [x for x in noisy_raw if (x["T"], x["mode"]) == (r["T"], r["mode"])]
         check(
-            len(part) == 16 and {int(x["seed"]) for x in part} == set(range(10001, 10017)),
+            len(part) == int(r["n_seeds"]) == 16
+            and {int(x["seed"]) for x in part} == set(range(10001, 10017)),
             "noise pairs",
         )
+        close(r["sigma"], 0.1, "noise scale")
+        for x in part:
+            for field in ("beta", "eta", "sigma"):
+                close(x[field], r[field], f"stochastic {field}")
+            check(float(x["min_h_align"]) >= 0.68 - 1e-12, "stochastic alignment")
+            check(0 <= float(x["max_fro"]) <= 4.84 + 1e-12, "stochastic Frobenius cap")
         for m in ["grad_mean", "tail_mean", "drift_rms", "filtered_noise_rms", "noise_rms"]:
             close(r[m], stats.mean(numbers(part, m)), m)
             close(r[m + "_sd"], stats.stdev(numbers(part, m)), m + "_sd")
@@ -122,6 +159,7 @@ def matrix(base):
         close(scheduled["beta"], 1 - 1 / sqrt(int(T)), "scheduled momentum")
         wins[T] += float(fixed["grad_mean"]) < float(scheduled["grad_mean"])
     print("Fixed beta: number of lower mean gradient norms at each T", dict(wins))
+    table_one(columns, table, noisy_raw)
     print("Matrix data consistent.")
 
 
@@ -201,6 +239,18 @@ def stabilized(base):
     print("Positive-stabilizer data consistent.")
 
 
+def paired_streams(records):
+    """Require the same initialization and batches only within a paired group."""
+    groups = group(records, "seed")
+    for field in ("init_hash", "batches_hash"):
+        seen = set()
+        for part in groups.values():
+            value = part[0][field]
+            check(value and all(r[field] == value for r in part), f"paired {field}")
+            check(value not in seen, f"reused {field}")
+            seen.add(value)
+
+
 def language(base, do_timing):
     tune = rows(base / "tune.csv")
     paired = rows(base / "paired.csv")
@@ -211,8 +261,8 @@ def language(base, do_timing):
     seeds = sorted({r["seed"] for r in paired}, key=int)
     dev = {r["seed"] for r in tune}
     check(len(dev) == 2 and len(seeds) == 8 and dev.isdisjoint(seeds), "disjoint seeds")
-    for subset in group(tune + paired, "seed").values():
-        check(len({(r["init_hash"], r["batches_hash"]) for r in subset}) == 1, "paired RNG streams")
+    paired_streams(tune + paired)
+    for subset in (tune, paired):
         check(
             all(
                 (r["n_param"], r["n_hidden"], r["steps"]) == ("240768", "221184", "1200")
@@ -239,6 +289,9 @@ def language(base, do_timing):
             close(r["peak"], best, "test learning rate")
             trajectory = runs[key, r["seed"]]
             check(numbers(trajectory, "step") == list(range(0, 1201, 50)), "checkpoints")
+            initial = runs[NAMES[0], r["seed"]][0]
+            for field in ("val_ce", "val_acc"):
+                close(trajectory[0][field], initial[field], f"initial {field}", 1e-6)
             close(trajectory[-1]["val_ce"], r["val_ce"], "final validation")
             close(trajectory[-1]["val_acc"], r["val_acc"], "validation accuracy")
             for metric in ("val_acc", "test_acc"):
@@ -284,13 +337,21 @@ def timing(base, paired, curves):
     raw = rows(base / "step_times.csv")
     sub = group(raw, "method", "seed")
     check((len(data), len(spectra), len(raw)) == (32, 192, 38400), "timing sizes")
+    reference = {(r["method"], r["seed"]): r for r in paired}
+    measured = {(r["method"], r["seed"]) for r in data}
+    check(len(measured) == len(data) and measured == set(reference) == set(sub), "timing pairs")
+    for part in group(data, "seed").values():
+        check(sorted(numbers(part, "position")) == [1, 2, 3, 4], "timing order within group")
+        start = [float(sub[r["method"], r["seed"]][0]["train_ce"]) for r in part]
+        check(max(start) - min(start) <= 1e-6, "first batch loss")
     for r in data:
         k, s = r["method"], r["seed"]
         run = sub[k, s]
         check(numbers(run, "k") == list(range(1, 1201)), "timed step order")
-        pair = next(x for x in paired if (x["method"], x["seed"]) == (k, s))
-        for attr in ["peak", "init_hash", "batches_hash"]:
+        pair = reference[k, s]
+        for attr in ["peak", "init_hash", "batches_hash", "threads"]:
             check(r[attr] == pair[attr], attr)
+        close(stats.mean(numbers(run[:50], "train_ce")), r["first50_ce"], "first50_ce")
         warm = int(r["warmup"])
         check(warm == 60 and int(r["timed"]) == 1140, "time window")
         total = numbers(run, "total_ns")
@@ -335,7 +396,11 @@ def timing(base, paired, curves):
             if len(hits) == 8
             else "",
         )
+    ids = {r["seed"] for r in paired}
+    observed = {(r["seed"], r["k"], r["block"], r["role"]) for r in spectra}
+    check(observed == set(product(ids, ("1", "60", "1200"), ("1", "2"), SHAPES)), "spectral grid")
     for p in spectra:
+        check((int(p["rows"]), int(p["cols"])) == SHAPES[p["role"]], "layer shape")
         for prefix in ("h", "ns"):
             close(
                 (float(p[prefix + "_fro"]) / float(p[prefix + "_op"])) ** 2,
