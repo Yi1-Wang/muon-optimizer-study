@@ -182,11 +182,3 @@ python -m unittest discover -s tests -v
 ```
 
 [路径测试](tests/test_scripts.py)从仓库外运行复算脚本，并测试 `--out` 对相对路径的处理。[统计量测试](tests/test_analysis.py)覆盖计时记录的配对关系、曲线数据和首步更新。安装 NumPy 后还可以运行[理论测试](tests/test_theory.py)、[矩阵测试](tests/test_matrix.py)和完整路径测试。没有 PyTorch 时，[字符预测测试](tests/test_lm.py)和[逐步匹配测试](tests/test_matched.py)会显示 `skipped`。
-
-## 7. 代码版本与参考资料
-
-- [生成原始数据的程序及当时的记录（301aef7）](https://github.com/Yi1-Wang/muon-optimizer-study/tree/301aef7824ff00eb361e4e21315feeabdae238ca)
-- [Jordan 等的 Muon 说明](https://kellerjordan.github.io/posts/muon/)与[参考实现](https://github.com/KellerJordan/Muon/blob/f98f1cacc0263b04290753e32be8d498c1efc806/muon.py)
-- [Peng 等关于有限步 Newton–Schulz 与 Nesterov 动量的分析](https://arxiv.org/abs/2609.39595v1)
-- [Li 与 Tan 关于末次驻点的分析](https://arxiv.org/abs/2610.34158v2)
-- [Tiny Shakespeare 语料](https://github.com/karpathy/char-rnn/blob/6f9487a6fe5b420b7ca9afb0d7c078e37c1d1b4e/data/tinyshakespeare/input.txt)
