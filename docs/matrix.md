@@ -64,4 +64,6 @@ python scripts/run_stochastic.py --out results/rerun/matrix
 
 其余测试包括动量权重、60 条非凸函数轨迹、60 条归一化分母含正数的二次函数轨迹，以及一维二周期和临界步长处的递推。
 
-[analyze_descent.py](../scripts/analyze_descent.py) 重放总步数为 16384 的两条确定性轨迹，逐步比对目标函数和梯度范数，并检验二次展开恒等式。[descent_terms.csv](../results/matrix/descent_terms.csv) 的 `projection` 为真梯度与更新方向的内积之和除以真梯度范数之和，`mean_q` 为 $\langle D,AD\rangle$ 的时间平均值。[descent_bounds.csv](../results/matrix/descent_bounds.csv) 给出含噪实验的投影与动量误差范围。投影按 16 条轨迹的分子之和与分母之和的比值计算。动量误差先取各条轨迹的均方根，再取算术平均。
+[analyze_descent.py](../scripts/analyze_descent.py) 使用 `matrix_A.csv`、`matrix_target.csv`、`matrix_summary.csv`、`matrix_trace.csv`、`stochastic_summary.csv` 和 `stochastic_seeds.csv`。若 `--out` 指定的目录中六个文件均不存在，程序读取仓库的原始记录。若只找到其中一部分，程序列出缺失文件并停止。脚本启动时显示实际读取的目录。
+
+程序重放总步数为 16384 的两条确定性轨迹，逐步比对目标函数和梯度范数，并检验二次展开恒等式。[descent_terms.csv](../results/matrix/descent_terms.csv) 的 `projection` 为真梯度与更新方向的内积之和除以真梯度范数之和，`mean_q` 为 $\langle D,AD\rangle$ 的时间平均值。[descent_bounds.csv](../results/matrix/descent_bounds.csv) 给出含噪实验的投影与动量误差范围。投影按 16 条轨迹的分子之和与分母之和的比值计算。动量误差先取各条轨迹的均方根，再取算术平均。

@@ -7,9 +7,31 @@ import numpy as np
 
 from ..paths import MATRIX_RESULTS
 from . import deterministic as mx
+from . import stochastic
 from .optimizers import NORM, ns5, polar
 
 T = mx.TRACE_T
+INPUT_FILES = (
+    "matrix_A.csv",
+    "matrix_target.csv",
+    "matrix_summary.csv",
+    "matrix_trace.csv",
+    "stochastic_summary.csv",
+    "stochastic_seeds.csv",
+)
+
+
+def input_directory(out: Path) -> Path:
+    """Never combine a partial rerun with the published measurements."""
+    local = any((out / name).exists() for name in INPUT_FILES)
+    source = out if local else MATRIX_RESULTS
+    missing = [name for name in INPUT_FILES if not (source / name).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"{source} 缺少 {', '.join(missing)}。"
+            "请在同一目录完成 run_matrix.py 和 run_stochastic.py 两组实验。"
+        )
+    return source
 
 
 def rows(path):
@@ -76,22 +98,14 @@ def replay(A, target, ref, trace):
 
 
 def noise_bounds(source, f0):
+    # Recompute the summary from all paired trajectories before using it.
+    stochastic.check_saved(source)
     summary = rows(source / "stochastic_summary.csv")
     if sorted(r["mode"] for r in summary) != ["fixed", "scheduled"]:
         raise ValueError("Expected both momentum settings at T = 16384.")
-    raw = source / "stochastic_seeds.csv"
-    seeds = rows(raw) if raw.exists() else None
     B = 1.21 * np.sqrt(min(mx.ROWS, mx.COLS))
     records = []
     for r in summary:
-        if seeds is not None:
-            group = [s for s in seeds if s["mode"] == r["mode"]]
-            if len(group) != int(r["n_seeds"]):
-                raise ValueError("Unexpected number of stochastic runs.")
-            for k in ("grad_mean", "f_end", "filtered_noise_rms", "drift_rms"):
-                np.testing.assert_allclose(
-                    np.mean([float(s[k]) for s in group]), float(r[k]), rtol=1e-12
-                )
         eta, mean, end = (float(r[k]) for k in ("eta", "grad_mean", "f_end"))
         z, lag = (float(r[k]) for k in ("filtered_noise_rms", "drift_rms"))
         # Sum over all steps and runs. For this A, 0 <= <D, A D> <= B^2.
@@ -114,16 +128,20 @@ def noise_bounds(source, f0):
 
 
 def analyze(out: Path):
-    # Prefer a local rerun in --out. Otherwise check the bundled reference data.
-    source = out if (out / "matrix_summary.csv").exists() else MATRIX_RESULTS
+    source = input_directory(out)
+    print(f"从 {source.resolve()} 读取矩阵实验记录")
+    A = np.loadtxt(source / "matrix_A.csv", delimiter=",")
+    target = np.loadtxt(source / "matrix_target.csv", delimiter=",")
+    for actual, expected in zip((A, target), mx.problem(), strict=True):
+        np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-15)
+    mx.check_saved(source)
     refs = [r for r in rows(source / "matrix_summary.csv") if r["schedule"] == "budget"]
     if sorted(r["method"] for r in refs) != ["ns5", "svd"]:
         raise ValueError("Expected both deterministic methods at T = 16384.")
     trace = np.genfromtxt(source / "matrix_trace.csv", delimiter=",", names=True)
     np.testing.assert_array_equal(trace["t"], np.arange(T + 1))
-    A, target = mx.problem()
+    bounds = noise_bounds(source, float(refs[0]["f_init"]))
     terms = [replay(A, target, r, trace) for r in refs]
     out.mkdir(parents=True, exist_ok=True)
     save(out / "descent_terms.csv", terms)
-    if (source / "stochastic_summary.csv").exists():
-        save(out / "descent_bounds.csv", noise_bounds(source, float(refs[0]["f_init"])))
+    save(out / "descent_bounds.csv", bounds)

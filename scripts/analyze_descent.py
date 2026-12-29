@@ -12,14 +12,20 @@ def main():
         "--out",
         type=Path,
         default=MATRIX_RUNS,
-        help="优先读取此目录中的实验记录并写入分析结果（默认 results/rerun/matrix）",
+        help=(
+            "分析结果目录（默认 results/rerun/matrix）。"
+            "该目录没有矩阵实验输入时读取仓库原始记录，有输入时须同时提供确定性及含噪实验记录。"
+        ),
     )
     args = parser.parse_args()
 
     single_thread_blas()
     from muon_study.matrix.descent import analyze
 
-    analyze(args.out)
+    try:
+        analyze(args.out)
+    except FileNotFoundError as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":
